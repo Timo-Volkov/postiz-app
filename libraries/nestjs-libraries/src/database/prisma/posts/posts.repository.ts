@@ -559,12 +559,19 @@ export class PostsRepository {
     id: string,
     date: string,
     isDraft: boolean,
-    action: 'schedule' | 'update' = 'schedule'
+    action: 'schedule' | 'update' = 'schedule',
+    expectedPublishDate?: string
   ) {
     return this._post.model.post.update({
       where: {
         organizationId: orgId,
         id,
+        ...(expectedPublishDate !== undefined ? {
+          publishDate: { equals: new Date(expectedPublishDate), gt: new Date() },
+          state: isDraft ? 'DRAFT' : 'QUEUE',
+          deletedAt: null,
+          OR: [{ intervalInDays: null }, { intervalInDays: 0 }],
+        } : {}),
       },
       data: {
         publishDate: dayjs(date).toDate(),
