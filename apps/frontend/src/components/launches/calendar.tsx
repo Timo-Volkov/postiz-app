@@ -616,6 +616,23 @@ export const WeekView = () => {
     setTargetTime(null);
   }, [startDate, endDate]);
 
+  // Treat the calendar clipboard as window-local: switching apps or tabs
+  // cancels a pending cut, without changing any scheduled post on the server.
+  useEffect(() => {
+    const cancelPendingCut = () => {
+      if (cut.current.length) clearCut();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') cancelPendingCut();
+    };
+    window.addEventListener('blur', cancelPendingCut);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('blur', cancelPendingCut);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [clearCut]);
+
   useEffect(() => {
     const keydown = async (event: KeyboardEvent) => {
       const el = grid.current;
