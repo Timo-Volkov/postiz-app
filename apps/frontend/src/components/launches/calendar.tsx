@@ -524,6 +524,7 @@ type WeekSelection = {
   selected: Set<string>;
   setSelected: React.Dispatch<React.SetStateAction<Set<string>>>;
   moving: React.MutableRefObject<boolean>;
+  cutIds: ReadonlySet<string>;
 };
 
 const WeekSelectionContext = React.createContext<WeekSelection | null>(null);
@@ -533,13 +534,59 @@ const canSelectPost = (post: Post, now = Date.now()) =>
   !post.intervalInDays &&
   fromUtc(post.publishDate).valueOf() > now;
 
+type CutPost = { id: string; time: number };
+type CalendarMove = { id: string; date: dayjs.Dayjs; expectedPublishDate?: string };
+
+// Both drag-and-drop and cut/paste move the existing post IDs, never create copies.
+const runCalendarMoves = async (
+  fetch: ReturnType<typeof useFetch>,
+  moves: CalendarMove[]
+) => {
+  let completed = 0;
+  try {
+    for (const move of moves) {
+      if (move.date.valueOf() <= Date.now()) throw new Error('Date passed');
+      const result = await Promise.race([
+        fetch(`/posts/${move.id}/date`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            date: move.date.toISOString(),
+            action: 'schedule',
+            ...(move.expectedPublishDate ? { expectedPublishDate: move.expectedPublishDate } : {}),
+          }),
+        }),
+        timer(15000).then(() => { throw new Error('Request timed out'); }),
+      ]);
+      if (!result.ok) throw new Error('Reschedule failed');
+      completed++;
+    }
+  } catch {
+    // A failed/expired request may have succeeded on the server. Never retry
+    // automatically or keep a reusable clipboard after an attempted move.
+  }
+  return completed;
+};
+
 type SelectionBox = { left: number; top: number; right: number; bottom: number };
 
 const sameSelection = (a: Set<string>, b: Set<string>) =>
   a.size === b.size && Array.from(a).every((id) => b.has(id));
 
 export const WeekView = () => {
-  const { startDate, endDate, customer, selectedChannels } = useCalendar();
+  const { startDate, endDate, customer, selectedChannels, posts, loading, reloadCalendarView } = useCalendar();
+  const fetch = useFetch();
+  const toaster = useToaster();
+  const t = useT();
+  const cut = useRef<CutPost[]>([]);
+  const [cutIds, setCutIds] = useState<ReadonlySet<string>>(new Set());
+  const target = useRef<number | null>(null);
+  const [targetTime, setTargetTime] = useState<number | null>(null);
+  const clearCut = useCallback(() => {
+    cut.current = [];
+    setCutIds(new Set());
+    target.current = null;
+    setTargetTime(null);
+  }, []);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const moving = useRef(false);
   const grid = useRef<HTMLDivElement>(null);
@@ -557,7 +604,88 @@ export const WeekView = () => {
     active: boolean;
     hadSelection: boolean;
   } | null>(null);
-  const selection = useMemo(() => ({ selected, setSelected, moving }), [selected]);
+  const selection = useMemo(() => ({ selected, setSelected, moving, cutIds }), [selected, cutIds]);
+
+  // A cut survives week navigation, but not a change of customer/channel scope.
+  useEffect(() => {
+    clearCut();
+  }, [customer, selectedChannels, clearCut]);
+
+  useEffect(() => {
+    target.current = null;
+    setTargetTime(null);
+  }, [startDate, endDate]);
+
+  useEffect(() => {
+    const keydown = async (event: KeyboardEvent) => {
+      const el = grid.current;
+      if (!el || event.defaultPrevented || event.isComposing) return;
+      const origin = event.target;
+      if (origin instanceof Element &&
+          (origin.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="textbox"]') ||
+           (!el.contains(origin) && origin !== document.body))) return;
+      if (event.key === 'Escape' && cut.current.length && !moving.current) {
+        clearCut();
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||
+          window.getSelection()?.isCollapsed === false) return;
+      const key = event.key.toLowerCase();
+      if (key === 'x' && selected.size && !loading && !moving.current) {
+        event.preventDefault();
+        if (event.repeat) return;
+        const now = Date.now();
+        const snapshot = posts.filter((post) => selected.has(post.id) && canSelectPost(post, now))
+          .map((post) => ({ id: post.id, time: fromUtc(post.publishDate).valueOf() }))
+          .sort((a, b) => a.time - b.time);
+        if (snapshot.length !== selected.size) {
+          toaster.show(t('calendar_cut_invalid', 'Some selected posts are no longer movable. Refresh the calendar.'), 'warning');
+          return;
+        }
+        cut.current = snapshot;
+        setCutIds(new Set(snapshot.map((post) => post.id)));
+        target.current = null;
+        setTargetTime(null);
+        setSelected(new Set());
+      }
+      if (key !== 'v' || !cut.current.length) return;
+      event.preventDefault();
+      if (event.repeat || moving.current || loading || target.current === null) return;
+      const snapshot = cut.current;
+      const now = Date.now();
+      const delta = target.current - newDayjs(snapshot[0].time).startOf('hour').valueOf();
+      const moves = snapshot.map((post) => ({
+        id: post.id,
+        date: newDayjs(post.time + delta),
+        expectedPublishDate: new Date(post.time).toISOString(),
+      }));
+      if (snapshot.some((post) => post.time <= now) ||
+          moves.some((move) => !move.date.isValid() || move.date.valueOf() <= now)) {
+        toaster.show(t('calendar_cut_invalid_date', 'The original or destination time has passed. Choose a future time or cut the posts again.'), 'warning');
+        return;
+      }
+      // Consume synchronously before any await: a second paste cannot reuse it.
+      moving.current = true;
+      cut.current = [];
+      target.current = null;
+      setTargetTime(null);
+      try {
+        const completed = delta === 0 ? moves.length : await runCalendarMoves(fetch, moves);
+        toaster.show(
+          completed === moves.length
+            ? t('calendar_group_moved', 'Selected posts moved successfully')
+            : t('calendar_group_move_failed', 'Could not confirm all moves. Check the calendar before retrying.') + ` (${completed}/${moves.length})`,
+          completed === moves.length ? 'success' : 'warning'
+        );
+      } finally {
+        clearCut();
+        moving.current = false;
+        reloadCalendarView();
+      }
+    };
+    window.addEventListener('keydown', keydown);
+    return () => window.removeEventListener('keydown', keydown);
+  }, [selected, posts, loading, fetch, toaster, t, clearCut, reloadCalendarView]);
 
   useEffect(() => {
     setSelected(new Set());
@@ -680,10 +808,25 @@ export const WeekView = () => {
   const startSelection = (event: React.PointerEvent<HTMLDivElement>) => {
     skipClick.current = false;
     const el = grid.current;
-    const target = event.target as Element;
+    const element = event.target as Element;
+    const cell = element.closest<HTMLElement>('[data-calendar-hour]');
     if (!el || moving.current || event.button !== 0 || event.pointerType !== 'mouse' ||
-      !target.closest('[data-calendar-hour]') ||
-      target.closest('[data-calendar-post], [data-calendar-control], button, a, input')) return;
+      !cell || element.closest('[data-calendar-post], [data-calendar-control], button, a, input')) return;
+    el.focus({ preventScroll: true });
+    if (cut.current.length) {
+      // Select the destination on pointerdown, so paste works while holding
+      // the mouse button or after releasing it, without opening the composer.
+      skipClick.current = true;
+      const time = Number(cell.dataset.calendarHour);
+      if (Number.isFinite(time) && time >= newDayjs().startOf('hour').valueOf()) {
+        target.current = time;
+        setTargetTime(time);
+      } else {
+        target.current = null;
+        setTargetTime(null);
+      }
+      return;
+    }
     const bounds = el.getBoundingClientRect();
     gesture.current = {
       pointerId: event.pointerId,
@@ -720,9 +863,18 @@ export const WeekView = () => {
   return (
     <WeekSelectionContext.Provider value={selection}>
       <div className="flex flex-col text-textColor flex-1">
+      {cutIds.size > 0 && (
+        <div className="flex items-center justify-between gap-2 px-2 py-1 text-[12px]" role="status">
+          <span>{cutIds.size} {t('calendar_cut_hint', 'posts cut — select a calendar slot and press Ctrl/⌘+V')}</span>
+          <button type="button" className="underline" onClick={() => { if (!moving.current) clearCut(); }}>
+            {t('cancel', 'Cancel')}
+          </button>
+        </div>
+      )}
       <div className="flex-1 relative">
         <div
           ref={grid}
+          tabIndex={-1}
           onScroll={updateSelection}
           onPointerDownCapture={startSelection}
           onClickCapture={(event) => {
@@ -765,7 +917,10 @@ export const WeekView = () => {
                 <Fragment
                   key={`${startDate}-${day.date.format('YYYY-MM-DD')}-${hour}`}
                 >
-                  <div className="relative" data-calendar-hour>
+                  <div
+                    className={clsx('relative rounded-[8px]', targetTime === day.date.hour(hour).startOf('hour').valueOf() && 'ring-2 ring-btnPrimary')}
+                    data-calendar-hour={day.date.hour(hour).startOf('hour').valueOf()}
+                  >
                     <CalendarColumn
                       getDate={day.date.hour(hour).startOf('hour')}
                     />
@@ -1041,7 +1196,7 @@ export const CalendarColumn: FC<{
     const delta = getDate.valueOf() - fromUtc(anchor.publishDate).startOf('hour').valueOf();
     const start = newDayjs(startDate).startOf('day').valueOf();
     const end = newDayjs(endDate).endOf('day').valueOf();
-    const moves: { id: string; date: dayjs.Dayjs }[] = [];
+    const moves: CalendarMove[] = [];
     for (const id of item.ids) {
       const post = posts.find((p) => p.id === id);
       if (!post || !canSelectPost(post, now)) return null;
@@ -1063,28 +1218,13 @@ export const CalendarColumn: FC<{
         const anchor = posts.find((p) => p.id === item.id);
         if (getDate.valueOf() === fromUtc(anchor.publishDate).startOf('hour').valueOf()) return;
         selection.moving.current = true;
-        let completed = 0;
         try {
-          for (const move of moves) {
-            if (move.date.valueOf() <= Date.now()) throw new Error('Date passed');
-            const result = await Promise.race([
-              fetch(`/posts/${move.id}/date`, {
-                method: 'PUT',
-                body: JSON.stringify({
-                  date: move.date.toISOString(),
-                  action: 'schedule',
-                }),
-              }),
-              timer(15000).then(() => { throw new Error('Request timed out'); }),
-            ]);
-            if (!result.ok) throw new Error('Reschedule failed');
-            completed++;
-          }
-          toaster.show(t('calendar_group_moved', 'Selected posts moved successfully'), 'success');
-        } catch {
+          const completed = await runCalendarMoves(fetch, moves);
           toaster.show(
-            t('calendar_group_move_failed', 'Could not confirm all moves. Check the calendar before retrying.') +
-              ` (${completed}/${moves.length})`, 'warning'
+            completed === moves.length
+              ? t('calendar_group_moved', 'Selected posts moved successfully')
+              : t('calendar_group_move_failed', 'Could not confirm all moves. Check the calendar before retrying.') + ` (${completed}/${moves.length})`,
+            completed === moves.length ? 'success' : 'warning'
           );
         } finally {
           selection.moving.current = false;
@@ -1495,7 +1635,8 @@ const CalendarItem: FC<{
   } = props;
   const { disableXAnalytics } = useVariables();
   const selection = useContext(WeekSelectionContext);
-  const selectable = !!selection && display === 'week' && canSelectPost(post);
+  const isCut = !!selection?.cutIds.has(post.id);
+  const selectable = !!selection && display === 'week' && !isCut && canSelectPost(post);
   const selected = selectable && !!selection?.selected.has(post.id);
   const user = useUser();
   const showCreationMethodBadge =
@@ -1508,7 +1649,7 @@ const CalendarItem: FC<{
   const [{ opacity }, dragRef] = useDrag(
     () => ({
       type: 'post',
-      canDrag: () => !selection?.moving.current,
+      canDrag: () => !selection?.moving.current && !isCut,
       item: () => {
         if (selection && !selected && selection.selected.size) selection.setSelected(new Set());
         return {
@@ -1522,7 +1663,7 @@ const CalendarItem: FC<{
         opacity: monitor.isDragging() ? 0 : 1,
       }),
     }),
-    [post.id, post.intervalInDays, date, selection, selected]
+    [post.id, post.intervalInDays, date, selection, selected, isCut]
   );
   return (
     <div
@@ -1531,7 +1672,9 @@ const CalendarItem: FC<{
       data-calendar-post
       data-calendar-selectable={selectable ? post.id : undefined}
       onClickCapture={(event) => {
+        if (isCut) { event.preventDefault(); event.stopPropagation(); return; }
         if (!selection || !selectable || !(event.ctrlKey || event.metaKey)) return;
+        event.currentTarget.closest<HTMLElement>('[tabindex="-1"]')?.focus({ preventScroll: true });
         event.preventDefault();
         event.stopPropagation();
         if (selection.moving.current) return;
@@ -1546,11 +1689,12 @@ const CalendarItem: FC<{
         'w-full flex h-full flex-1 flex-col group',
         'relative',
         selected && 'rounded-[10px] ring-2 ring-btnPrimary',
+        isCut && 'grayscale',
         state === 'ERROR' && 'rounded-[10px] ring-2 ring-red-500',
         state === 'PUBLISHED' && 'rounded-[10px] ring-2 ring-green-500'
       )}
       style={{
-        opacity,
+        opacity: isCut ? opacity * 0.45 : opacity,
       }}
     >
       {state === 'ERROR' && (
