@@ -15,6 +15,7 @@ import {
 } from '@nestjs/common';
 import { streamUploadOptions } from '@gitroom/nestjs-libraries/upload/multer.stream.engine';
 import { omit } from 'lodash';
+import { selectPostTags } from '@gitroom/nestjs-libraries/database/prisma/posts/select.post.tags';
 import { ApiTags } from '@nestjs/swagger';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
 import { GetIncludeDeletedFromRequest } from '@gitroom/nestjs-libraries/user/include.deleted.from.request';
@@ -130,6 +131,13 @@ export class PublicIntegrationsController {
     return { date: await this._postsService.findFreeDateTime(org.id, id) };
   }
 
+  @Get('/tags')
+  async listTags(@GetOrgFromRequest() org: Organization) {
+    Sentry.metrics.count('public_api-request', 1);
+    const tags = await this._postsService.getTags(org.id);
+    return { tags: tags.map(({ id, name, color }) => ({ id, name, color })) };
+  }
+
   @Get('/posts')
   async getPosts(
     @GetOrgFromRequest() org: Organization,
@@ -150,9 +158,12 @@ export class PublicIntegrationsController {
     @Body() rawBody: any
   ) {
     Sentry.metrics.count('public_api-request', 1);
+    const tags = Array.isArray(rawBody?.tags) && rawBody.tags.length === 0
+      ? [] : selectPostTags(await this._postsService.getTags(org.id), rawBody?.tags);
     const body = await this._postsService.mapTypeToPost(
       {
         ...rawBody,
+        tags,
         // a date per channel is a dashboard feature, the public API keeps one
         // date for the whole request
         posts: Array.isArray(rawBody?.posts)

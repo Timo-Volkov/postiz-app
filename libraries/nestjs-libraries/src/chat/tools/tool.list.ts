@@ -21,7 +21,10 @@ import { UploadWidgetTool } from '@gitroom/nestjs-libraries/chat/tools/upload.wi
 import { UploadWidgetTicketTool } from '@gitroom/nestjs-libraries/chat/tools/upload.widget.ticket.tool';
 import { UploadWidgetStatusTool } from '@gitroom/nestjs-libraries/chat/tools/upload.widget.status.tool';
 
+import { ListTagsTool } from './list.tags.tool';
+
 export const toolList = [
+  ListTagsTool,
   IntegrationListTool,
   GroupListTool,
   IntegrationValidationTool,
