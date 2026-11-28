@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { toDelayUnit } from '@gitroom/helpers/utils/scheduled.delay';
 
 export const delayMinutesSchema = z.number().int().refine(
-  (value) => value >= 0 || value === -30 || value === -60,
+  (value) => (value >= 0 && Number.isSafeInteger(value * 60_000)) || value === -30 || value === -60,
   'Use nonnegative minutes, -30 (random 0–30) or -60 (random 0–60)'
 );
 const target = z.object({ id: z.string().min(1) }).strict();

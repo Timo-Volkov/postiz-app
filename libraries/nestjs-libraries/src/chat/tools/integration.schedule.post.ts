@@ -192,6 +192,8 @@ If validation fails, the result contains output.errors describing what to fix; t
               platform.integrationId
             );
 
+          if (!integrations[platform.integrationId]) throw new Error('Integration not found');
+
           // Same server-side validation as the dashboard / public API
           // (settings DTO + media checkValidity + empty / too-long content).
           const baseSettings = platform.settings.reduce(

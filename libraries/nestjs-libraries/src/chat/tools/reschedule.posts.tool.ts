@@ -5,18 +5,13 @@ import { AgentToolInterface } from '@gitroom/nestjs-libraries/chat/agent.tool.in
 import { checkAuth } from '@gitroom/nestjs-libraries/chat/auth.context';
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
 
-export const reschedulePostsSchema = z.object({
-  moves: z.array(z.object({
-    id: z.string().min(1),
-    expectedPublishDate: z.string().datetime({ offset: true }),
-    date: z.string().datetime({ offset: true }),
-  }).strict()).min(1).max(100),
-}).strict();
+import { reschedulePostsSchema } from '@gitroom/nestjs-libraries/database/prisma/posts/reschedule.posts.schema';
 
 @Injectable()
 export class ReschedulePostsTool implements AgentToolInterface {
   constructor(private _postsService: PostsService) {}
   name = 'reschedulePostsTool';
+  optionalOnSelfHosted = true;
   run() {
     return createTool({
       id: this.name,

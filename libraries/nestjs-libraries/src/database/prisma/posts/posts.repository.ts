@@ -570,6 +570,7 @@ export class PostsRepository {
           publishDate: { equals: new Date(expectedPublishDate), gt: new Date() },
           state: isDraft ? 'DRAFT' : 'QUEUE',
           deletedAt: null,
+          parentPostId: null,
           OR: [{ intervalInDays: null }, { intervalInDays: 0 }],
         } : {}),
       },

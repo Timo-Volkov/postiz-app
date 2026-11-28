@@ -9,6 +9,7 @@ import { OrganizationService } from '@gitroom/nestjs-libraries/database/prisma/o
 export class DefaultDelayTool implements AgentToolInterface {
   constructor(private _organizationService: OrganizationService) {}
   name = 'defaultDelayTool';
+  optionalOnSelfHosted = true;
   run() {
     return createTool({
       id: this.name,

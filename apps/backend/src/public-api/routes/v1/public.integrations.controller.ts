@@ -16,7 +16,7 @@ import {
 import { streamUploadOptions } from '@gitroom/nestjs-libraries/upload/multer.stream.engine';
 import { omit } from 'lodash';
 import { delayMinutesSchema, engagementSettings } from '@gitroom/nestjs-libraries/database/prisma/posts/mcp.engagement.settings';
-import { reschedulePostsSchema } from '@gitroom/nestjs-libraries/chat/tools/reschedule.posts.tool';
+import { reschedulePostsSchema } from '@gitroom/nestjs-libraries/database/prisma/posts/reschedule.posts.schema';
 import { ApiTags } from '@nestjs/swagger';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
 import { GetIncludeDeletedFromRequest } from '@gitroom/nestjs-libraries/user/include.deleted.from.request';
@@ -152,7 +152,8 @@ export class PublicIntegrationsController {
     @Body() rawBody: any
   ) {
     Sentry.metrics.count('public_api-request', 1);
-    const defaultDelay = (await this._organizationService.getDefaultDelay(org.id)).defaultDelay;
+    const needsDefault = rawBody?.useDefaultDelay === true || (Array.isArray(rawBody?.posts) && rawBody.posts.some((post: any) => post?.engagements !== undefined));
+    const defaultDelay = needsDefault ? (await this._organizationService.getDefaultDelay(org.id)).defaultDelay : 0;
     const preparedPosts = Array.isArray(rawBody?.posts) ? await Promise.all(rawBody.posts.map(async (post: any) => {
       const prepared = omit(post, 'date', 'engagements');
       if (post.engagements !== undefined) {

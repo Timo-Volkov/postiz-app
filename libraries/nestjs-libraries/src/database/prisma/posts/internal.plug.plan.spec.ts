@@ -49,6 +49,11 @@ describe('internal engagement planning and dispatch', () => {
     expect(planInternalPlugs(source, 'org', 'root', legacy)).toMatchObject([{ integration: 'a', delay: 3600000, information: { mode: 'repost' } }]);
   });
 
+  it('rejects a plain repost from an unavailable account at save time', async () => {
+    const plain = { 'plug--x-repost-post-users--active': true, 'plug--x-repost-post-users--integrations': [{ id: 'target' }] };
+    expect(await validateTextEngagements(source, plain, async (id) => ({ id, name: id, providerIdentifier: 'nostr' }))).toContain('no longer available');
+  });
+
   it('reuses account lookups and rejects unavailable or over-limit accounts', async () => {
     const getAccount = jest.fn(async (id: string) => ({ id, name: id, providerIdentifier: 'x' }));
     expect(await validateTextEngagements(source, settings, getAccount)).toBe('');
