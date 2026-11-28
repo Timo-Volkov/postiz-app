@@ -1,6 +1,7 @@
 import { AgentToolInterface } from '@gitroom/nestjs-libraries/chat/agent.tool.interface';
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
+import { selectPostTags } from '@gitroom/nestjs-libraries/database/prisma/posts/select.post.tags';
 import { OrganizationService } from '@gitroom/nestjs-libraries/database/prisma/organizations/organization.service';
 import { delayMinutesSchema, engagementSchema, engagementSettings } from '@gitroom/nestjs-libraries/database/prisma/posts/mcp.engagement.settings';
 import { Injectable } from '@nestjs/common';
@@ -140,6 +141,7 @@ If validation fails, the result contains output.errors describing what to fix; t
                   'first item is the post, every other item is the comments'
                 ),
               engagements: engagementSchema.optional().describe('X/Nostr cross-account reposts, quoted reposts and comments. Each target is a channel ID, not a platform user ID. Delays use minutes or -30/-60; omitted uses workspace default.'),
+              tags: z.array(z.string()).optional().describe('Existing workspace tag IDs or exact names from listTagsTool.'),
               settings: z
                 .array(
                   z.object({
@@ -181,6 +183,8 @@ If validation fails, the result contains output.errors describing what to fix; t
           (context?.requestContext as any)?.get('organization') as string
         ).id;
         const finalOutput = [];
+        const availableTags = inputData.socialPost.some(post => post.tags?.length) ? await this._postsService.getTags(organizationId) : [];
+        const selectedTags = inputData.socialPost.map(post => selectPostTags(availableTags, post.tags ?? []));
         const { defaultDelay } = await this._organizationService.getDefaultDelay(organizationId);
         const resolvedSettings = new Map<(typeof inputData.socialPost)[number], AllProvidersSettings>();
 
@@ -257,7 +261,7 @@ If validation fails, the result contains output.errors describing what to fix; t
           }
         }
 
-        for (const post of inputData.socialPost) {
+        for (const [index, post] of inputData.socialPost.entries()) {
           const integration = integrations[post.integrationId];
 
           if (!integration) {
@@ -268,7 +272,7 @@ If validation fails, the result contains output.errors describing what to fix; t
             date: post.date,
             type: post.type as 'draft' | 'schedule' | 'now',
             shortLink: post.shortLink,
-            tags: [],
+            tags: selectedTags[index],
             posts: [
               {
                 integration,

@@ -734,9 +734,11 @@ export class PostsRepository {
             where: {
               orgId: orgId,
               deletedAt: null,
-              name: {
-                in: tags.map((tag) => tag.label).filter((f) => f),
-              },
+              OR: [
+                { id: { in: tags.map((tag) => tag.value).filter(Boolean) } },
+                // Dashboard/legacy clients use the name for both fields.
+                { name: { in: tags.filter(tag => tag.value === tag.label).map(tag => tag.label).filter(Boolean) } },
+              ],
             },
           });
 

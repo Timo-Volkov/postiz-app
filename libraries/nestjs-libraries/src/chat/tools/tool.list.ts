@@ -24,7 +24,10 @@ import { UploadWidgetStatusTool } from '@gitroom/nestjs-libraries/chat/tools/upl
 import { ReschedulePostsTool } from './reschedule.posts.tool';
 import { DefaultDelayTool } from './default.delay.tool';
 
+import { ListTagsTool } from './list.tags.tool';
+
 export const toolList = [
+  ListTagsTool,
   ReschedulePostsTool,
   DefaultDelayTool,
   IntegrationListTool,

@@ -15,6 +15,7 @@ import {
 } from '@nestjs/common';
 import { streamUploadOptions } from '@gitroom/nestjs-libraries/upload/multer.stream.engine';
 import { omit } from 'lodash';
+import { selectPostTags } from '@gitroom/nestjs-libraries/database/prisma/posts/select.post.tags';
 import { delayMinutesSchema, engagementSettings } from '@gitroom/nestjs-libraries/database/prisma/posts/mcp.engagement.settings';
 import { reschedulePostsSchema } from '@gitroom/nestjs-libraries/database/prisma/posts/reschedule.posts.schema';
 import { ApiTags } from '@nestjs/swagger';
@@ -132,6 +133,13 @@ export class PublicIntegrationsController {
     return { date: await this._postsService.findFreeDateTime(org.id, id) };
   }
 
+  @Get('/tags')
+  async listTags(@GetOrgFromRequest() org: Organization) {
+    Sentry.metrics.count('public_api-request', 1);
+    const tags = await this._postsService.getTags(org.id);
+    return { tags: tags.map(({ id, name, color }) => ({ id, name, color })) };
+  }
+
   @Get('/posts')
   async getPosts(
     @GetOrgFromRequest() org: Organization,
@@ -152,6 +160,8 @@ export class PublicIntegrationsController {
     @Body() rawBody: any
   ) {
     Sentry.metrics.count('public_api-request', 1);
+    const tags = Array.isArray(rawBody?.tags) && rawBody.tags.length === 0
+      ? [] : selectPostTags(await this._postsService.getTags(org.id), rawBody?.tags);
     const needsDefault = rawBody?.useDefaultDelay === true || (Array.isArray(rawBody?.posts) && rawBody.posts.some((post: any) => post?.engagements !== undefined));
     const defaultDelay = needsDefault ? (await this._organizationService.getDefaultDelay(org.id)).defaultDelay : 0;
     const preparedPosts = Array.isArray(rawBody?.posts) ? await Promise.all(rawBody.posts.map(async (post: any) => {
@@ -173,6 +183,7 @@ export class PublicIntegrationsController {
     const body = await this._postsService.mapTypeToPost(
       {
         ...rawBody,
+        tags,
         // a date per channel is a dashboard feature, the public API keeps one
         // date for the whole request
         posts: preparedPosts,
