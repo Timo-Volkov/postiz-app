@@ -1386,9 +1386,24 @@ export class PostsService {
     id: string,
     date: string,
     action: 'schedule' | 'update' = 'schedule',
-    republish = false
+    republish = false,
+    expectedPublishDate?: string
   ) {
     const getPostById = await this._postRepository.getPostById(id, orgId);
+
+    if (expectedPublishDate !== undefined) {
+      const expected = typeof expectedPublishDate === 'string' ? Date.parse(expectedPublishDate) : NaN;
+      const destination = typeof date === 'string' ? Date.parse(date) : NaN;
+      const now = Date.now();
+      if (!getPostById || action !== 'schedule' || republish ||
+          !Number.isFinite(expected) || expected <= now ||
+          !Number.isFinite(destination) || destination <= now ||
+          getPostById.publishDate.getTime() !== expected ||
+          (getPostById.state !== 'QUEUE' && getPostById.state !== 'DRAFT') ||
+          getPostById.intervalInDays || getPostById.deletedAt) {
+        throw new BadRequestException('The cut post is no longer movable. Refresh the calendar.');
+      }
+    }
 
     if (action === 'schedule' && !republish) {
       this.guardAgainstRepublish(getPostById, 'changeDate');
@@ -1401,7 +1416,8 @@ export class PostsService {
       id,
       date,
       getPostById.state === 'DRAFT',
-      action
+      action,
+      expectedPublishDate
     );
 
     if (action === 'schedule') {
