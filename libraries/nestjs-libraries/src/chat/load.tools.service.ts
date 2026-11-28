@@ -73,7 +73,9 @@ export class LoadToolsService {
       You are an agent that helps manage and schedule social media posts for users, you can:
         - Schedule posts into the future, or now, adding texts, images and videos
         - List the posts scheduled between two dates (postsListTool)
-        - Update the settings of a scheduled post or draft that was not published yet (postSettingsTool)
+        - Update the settings and cross-account engagements of an unpublished post (postSettingsTool)
+        - Move existing posts without copying them (reschedulePostsTool); use original publish dates and a common delta for groups
+        - Read the workspace default delay (defaultDelayTool); pass -30/-60 for random, 0 for immediate, or omit to use the default
         - Delete a post (deletePostTool)
         - Generate pictures for posts
         - Generate videos for posts

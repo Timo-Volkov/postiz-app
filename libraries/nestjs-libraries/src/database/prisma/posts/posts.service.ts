@@ -1,3 +1,5 @@
+import { OrganizationService } from '@gitroom/nestjs-libraries/database/prisma/organizations/organization.service';
+import { engagementSettings } from './mcp.engagement.settings';
 import { canMoveCutPost } from './calendar.cut.guard';
 import { planInternalPlugs, validateTextEngagements } from './internal.plug.plan';
 import {
@@ -77,7 +79,8 @@ export class PostsService {
     private _shortLinkService: ShortLinkService,
     private _openaiService: OpenaiService,
     private _temporalService: TemporalService,
-    private _refreshIntegrationService: RefreshIntegrationService
+    private _refreshIntegrationService: RefreshIntegrationService,
+    private _organizationService: OrganizationService
   ) {}
 
   searchForMissingThreeHoursPosts() {
@@ -1211,7 +1214,8 @@ export class PostsService {
     orgId: string,
     postId: string,
     settings: Record<string, any>,
-    creationMethod: CreationMethod
+    creationMethod: CreationMethod,
+    engagements?: unknown
   ): Promise<{ postId: string; publishDate: string }> {
     // Ordered as post -> comments, root includes integration and tags.
     const ordered = await this.getPostsRecursively(postId, true, orgId, true);
@@ -1251,10 +1255,15 @@ export class PostsService {
       existingSettings = {};
     }
 
+    const engagementPatch = engagements === undefined ? {} : engagementSettings(
+      integration.providerIdentifier, integration.id, engagements,
+      (await this._organizationService.getDefaultDelay(orgId)).defaultDelay
+    );
     // Merge: only the passed keys change, everything else stays.
     const mergedSettings = {
       ...existingSettings,
       ...(settings || {}),
+      ...engagementPatch,
       __type: integration.providerIdentifier,
     };
 
@@ -1380,6 +1389,30 @@ export class PostsService {
     } catch (err) {}
 
     return { id, state };
+  }
+
+  // No clipboard state or new posts: use the same guarded date change as the calendar.
+  async reschedulePosts(orgId: string, moves: { id: string; expectedPublishDate: string; date: string }[]) {
+    if (!Array.isArray(moves) || !moves.length || moves.length > 100 ||
+        new Set(moves.map(move => move.id)).size !== moves.length) {
+      throw new BadRequestException('Supply 1–100 distinct post IDs');
+    }
+    for (const move of moves) {
+      const post = await this._postRepository.getPostById(move.id, orgId);
+      if (!canMoveCutPost(post, move.expectedPublishDate, move.date, 'schedule', false)) {
+        throw new BadRequestException('At least one post is no longer movable. Refresh the calendar.');
+      }
+    }
+    const moved: string[] = [];
+    for (const move of moves) {
+      try {
+        await this.changeDate(orgId, move.id, move.date, 'schedule', false, move.expectedPublishDate);
+        moved.push(move.id);
+      } catch {
+        return { moved, uncertain: move.id, notAttempted: moves.slice(moved.length + 1).map(item => item.id) };
+      }
+    }
+    return { moved, uncertain: null, notAttempted: [] };
   }
 
   async changeDate(

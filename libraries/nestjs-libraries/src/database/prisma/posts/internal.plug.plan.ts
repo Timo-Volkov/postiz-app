@@ -73,11 +73,12 @@ export async function validateTextEngagements(
   const cache = new Map<string, Promise<Account | null | undefined>>();
   // Validation does not consume randomness or schedule anything.
   const actions = planInternalPlugs(source, '', '', settings, () => 0)
-    .filter((action) => isCommentPlug(action.plugName) || action.information.mode === 'quote');
+    .filter((action) => isCommentPlug(action.plugName) || isRepostPlug(action.plugName));
   for (const action of actions) {
     if (!cache.has(action.integration)) cache.set(action.integration, getAccount(action.integration));
     const account = await cache.get(action.integration);
     if (!isAvailableEngagementAccount(source, account)) return 'A scheduled engagement account is no longer available';
+    if (action.information.mode === 'repost') continue;
     const text = (action.information.comment || action.information.quoteText) as string;
     const status = quoteLengthStatus(text, [{ identifier: account.providerIdentifier, additionalSettings: account.additionalSettings }]);
     if (!status.valid) return `${account.name}: ${isCommentPlug(action.plugName) ? 'Comment' : 'Quote text'} exceeds ${status.limit} characters`;

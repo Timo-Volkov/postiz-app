@@ -21,10 +21,15 @@ import { UploadWidgetTool } from '@gitroom/nestjs-libraries/chat/tools/upload.wi
 import { UploadWidgetTicketTool } from '@gitroom/nestjs-libraries/chat/tools/upload.widget.ticket.tool';
 import { UploadWidgetStatusTool } from '@gitroom/nestjs-libraries/chat/tools/upload.widget.status.tool';
 
+import { ReschedulePostsTool } from './reschedule.posts.tool';
+import { DefaultDelayTool } from './default.delay.tool';
+
 import { ListTagsTool } from './list.tags.tool';
 
 export const toolList = [
   ListTagsTool,
+  ReschedulePostsTool,
+  DefaultDelayTool,
   IntegrationListTool,
   GroupListTool,
   IntegrationValidationTool,

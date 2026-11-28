@@ -1,6 +1,7 @@
 type CutSource = {
   publishDate: Date;
   state: string;
+  parentPostId?: string | null;
   intervalInDays?: number | null;
   deletedAt?: Date | null;
 };
@@ -22,5 +23,5 @@ export function canMoveCutPost(
     Number.isFinite(destination) && destination > now &&
     post.publishDate.getTime() === expected &&
     (post.state === 'QUEUE' || post.state === 'DRAFT') &&
-    !post.intervalInDays && !post.deletedAt;
+    !post.intervalInDays && !post.deletedAt && !post.parentPostId;
 }

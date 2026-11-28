@@ -1,6 +1,7 @@
 import { AgentToolInterface } from '@gitroom/nestjs-libraries/chat/agent.tool.interface';
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
+import { engagementSchema } from '@gitroom/nestjs-libraries/database/prisma/posts/mcp.engagement.settings';
 import { Injectable } from '@nestjs/common';
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
 import { checkAuth } from '@gitroom/nestjs-libraries/chat/auth.context';
@@ -34,6 +35,7 @@ If validation fails, the result contains output.errors describing what to fix; t
         id: z
           .string()
           .describe('The "id" of the post to update its settings'),
+        engagements: engagementSchema.optional().describe('Update X/Nostr cross-account reposts, quotes or comments; omit to preserve existing engagements.'),
         settings: z
           .array(
             z.object({
@@ -47,7 +49,7 @@ If validation fails, the result contains output.errors describing what to fix; t
           )
           .describe(
             'Settings keys to change, merged into the existing settings. This relies on the integrationSchema tool [input:settings]'
-          ),
+          ).optional(),
       }),
       outputSchema: z.object({
         output: z
@@ -76,7 +78,8 @@ If validation fails, the result contains output.errors describing what to fix; t
             organizationId,
             inputData.id,
             settings,
-            'MCP'
+            'MCP',
+            inputData.engagements
           );
 
           return { output };

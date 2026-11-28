@@ -16,6 +16,8 @@ import {
 import { streamUploadOptions } from '@gitroom/nestjs-libraries/upload/multer.stream.engine';
 import { omit } from 'lodash';
 import { selectPostTags } from '@gitroom/nestjs-libraries/database/prisma/posts/select.post.tags';
+import { delayMinutesSchema, engagementSettings } from '@gitroom/nestjs-libraries/database/prisma/posts/mcp.engagement.settings';
+import { reschedulePostsSchema } from '@gitroom/nestjs-libraries/database/prisma/posts/reschedule.posts.schema';
 import { ApiTags } from '@nestjs/swagger';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
 import { GetIncludeDeletedFromRequest } from '@gitroom/nestjs-libraries/user/include.deleted.from.request';
@@ -160,15 +162,31 @@ export class PublicIntegrationsController {
     Sentry.metrics.count('public_api-request', 1);
     const tags = Array.isArray(rawBody?.tags) && rawBody.tags.length === 0
       ? [] : selectPostTags(await this._postsService.getTags(org.id), rawBody?.tags);
+    const needsDefault = rawBody?.useDefaultDelay === true || (Array.isArray(rawBody?.posts) && rawBody.posts.some((post: any) => post?.engagements !== undefined));
+    const defaultDelay = needsDefault ? (await this._organizationService.getDefaultDelay(org.id)).defaultDelay : 0;
+    const preparedPosts = Array.isArray(rawBody?.posts) ? await Promise.all(rawBody.posts.map(async (post: any) => {
+      const prepared = omit(post, 'date', 'engagements');
+      if (post.engagements !== undefined) {
+        const integration = await this._integrationService.getIntegrationById(org.id, post.integration?.id);
+        if (!integration) throw new BadRequestException('Integration not found');
+        prepared.settings = { ...post.settings, ...engagementSettings(integration.providerIdentifier, integration.id, post.engagements, defaultDelay) };
+      }
+      if (rawBody.useDefaultDelay === true && Array.isArray(post.value)) {
+        prepared.value = post.value.map((entry: any, index: number) => {
+          const delay = index === 0 ? 0 : (entry.delay ?? defaultDelay);
+          if (!delayMinutesSchema.safeParse(delay).success) throw new BadRequestException('Invalid delay');
+          return { ...entry, delay };
+        });
+      }
+      return prepared;
+    })) : rawBody?.posts;
     const body = await this._postsService.mapTypeToPost(
       {
         ...rawBody,
         tags,
         // a date per channel is a dashboard feature, the public API keeps one
         // date for the whole request
-        posts: Array.isArray(rawBody?.posts)
-          ? rawBody.posts.map((post: any) => omit(post, 'date'))
-          : rawBody?.posts,
+        posts: preparedPosts,
       },
       org.id,
       rawBody?.type === 'draft' || true
@@ -618,6 +636,28 @@ export class PublicIntegrationsController {
         tools: tools[integration.identifier],
       },
     };
+  }
+
+  @Get('/settings/default-delay')
+  getDefaultDelay(@GetOrgFromRequest() org: Organization) {
+    return this._organizationService.getDefaultDelay(org.id);
+  }
+
+  @Get('/posts/:id')
+  getPost(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    return this._postsService.getPost(org.id, id);
+  }
+
+  @Post('/posts/reschedule')
+  async reschedulePosts(@GetOrgFromRequest() org: Organization, @Body() body: unknown) {
+    const parsed = reschedulePostsSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException('Invalid reschedule request');
+    return this._postsService.reschedulePosts(org.id, parsed.data.moves);
+  }
+
+  @Put('/posts/:id/engagements')
+  async updateEngagements(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: unknown) {
+    return this._postsService.updatePostSettings(org.id, id, {}, 'API', body);
   }
 
   @Get('/posts/:id/missing')
