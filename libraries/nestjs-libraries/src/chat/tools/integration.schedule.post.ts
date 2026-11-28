@@ -1,6 +1,8 @@
 import { AgentToolInterface } from '@gitroom/nestjs-libraries/chat/agent.tool.interface';
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
+import { OrganizationService } from '@gitroom/nestjs-libraries/database/prisma/organizations/organization.service';
+import { delayMinutesSchema, engagementSchema, engagementSettings } from '@gitroom/nestjs-libraries/database/prisma/posts/mcp.engagement.settings';
 import { Injectable } from '@nestjs/common';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
@@ -62,7 +64,8 @@ const toMedia = (
 export class IntegrationSchedulePostTool implements AgentToolInterface {
   constructor(
     private _postsService: PostsService,
-    private _integrationService: IntegrationService
+    private _integrationService: IntegrationService,
+    private _organizationService: OrganizationService
   ) {}
   name = 'integrationSchedulePostTool';
 
@@ -125,6 +128,7 @@ If validation fails, the result contains output.errors describing what to fix; t
                       .describe(
                         "The content of the post, HTML, Each line must be wrapped in <p> here is the possible tags: h1, h2, h3, u, strong, li, ul, p (you can't have u and strong together), img (<img src=\"...\">) only when the integration rules say pictures go inside the content, and span only for a mention in the exact format given by a mention tool from the integrationSchema tools"
                       ),
+                    delayMinutes: delayMinutesSchema.optional().describe('Delay before this comment/thread entry in minutes. -30 or -60 for random; omitted uses the workspace default. Ignored for the root post.'),
                     attachments: z
                       .array(attachment)
                       .describe(
@@ -135,6 +139,7 @@ If validation fails, the result contains output.errors describing what to fix; t
                 .describe(
                   'first item is the post, every other item is the comments'
                 ),
+              engagements: engagementSchema.optional().describe('X/Nostr cross-account reposts, quoted reposts and comments. Each target is a channel ID, not a platform user ID. Delays use minutes or -30/-60; omitted uses workspace default.'),
               settings: z
                 .array(
                   z.object({
@@ -176,6 +181,8 @@ If validation fails, the result contains output.errors describing what to fix; t
           (context?.requestContext as any)?.get('organization') as string
         ).id;
         const finalOutput = [];
+        const { defaultDelay } = await this._organizationService.getDefaultDelay(organizationId);
+        const resolvedSettings = new Map<(typeof inputData.socialPost)[number], AllProvidersSettings>();
 
         const integrations = {} as Record<string, Integration>;
         for (const platform of inputData.socialPost) {
@@ -187,7 +194,7 @@ If validation fails, the result contains output.errors describing what to fix; t
 
           // Same server-side validation as the dashboard / public API
           // (settings DTO + media checkValidity + empty / too-long content).
-          const settings = platform.settings.reduce(
+          const baseSettings = platform.settings.reduce(
             (acc: AllProvidersSettings, s: { key: string; value: any }) => ({
               ...acc,
               [s.key]: s.value,
@@ -195,6 +202,8 @@ If validation fails, the result contains output.errors describing what to fix; t
             {} as AllProvidersSettings
           );
 
+          const settings = { ...baseSettings, ...engagementSettings(integrations[platform.integrationId].providerIdentifier, platform.integrationId, platform.engagements, defaultDelay) } as AllProvidersSettings;
+          resolvedSettings.set(platform, settings);
           const [validation] = await this._postsService.validatePosts(
             organizationId,
             [
@@ -262,19 +271,11 @@ If validation fails, the result contains output.errors describing what to fix; t
               {
                 integration,
                 group: makeId(10),
-                settings: post.settings.reduce(
-                  (acc: AllProvidersSettings, s: { key: string; value: any }) => ({
-                    ...acc,
-                    [s.key]: s.value,
-                  }),
-                  {
-                    __type: integration.providerIdentifier,
-                  } as AllProvidersSettings
-                ),
-                value: post.postsAndComments.map((p: any) => ({
+                settings: { ...resolvedSettings.get(post), __type: integration.providerIdentifier } as AllProvidersSettings,
+                value: post.postsAndComments.map((p, index) => ({
                   content: p.content,
                   id: makeId(10),
-                  delay: 0,
+                  delay: index === 0 ? 0 : (p.delayMinutes ?? defaultDelay),
                   image: p.attachments.map((a: any) => ({
                     id: makeId(10),
                     ...toMedia(a),
