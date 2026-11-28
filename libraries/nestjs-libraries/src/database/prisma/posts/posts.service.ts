@@ -1,3 +1,4 @@
+import { canMoveCutPost } from './calendar.cut.guard';
 import { planInternalPlugs, validateTextEngagements } from './internal.plug.plan';
 import {
   BadRequestException,
@@ -1391,18 +1392,9 @@ export class PostsService {
   ) {
     const getPostById = await this._postRepository.getPostById(id, orgId);
 
-    if (expectedPublishDate !== undefined) {
-      const expected = typeof expectedPublishDate === 'string' ? Date.parse(expectedPublishDate) : NaN;
-      const destination = typeof date === 'string' ? Date.parse(date) : NaN;
-      const now = Date.now();
-      if (!getPostById || action !== 'schedule' || republish ||
-          !Number.isFinite(expected) || expected <= now ||
-          !Number.isFinite(destination) || destination <= now ||
-          getPostById.publishDate.getTime() !== expected ||
-          (getPostById.state !== 'QUEUE' && getPostById.state !== 'DRAFT') ||
-          getPostById.intervalInDays || getPostById.deletedAt) {
-        throw new BadRequestException('The cut post is no longer movable. Refresh the calendar.');
-      }
+    if (expectedPublishDate !== undefined &&
+        !canMoveCutPost(getPostById, expectedPublishDate, date, action, republish)) {
+      throw new BadRequestException('The cut post is no longer movable. Refresh the calendar.');
     }
 
     if (action === 'schedule' && !republish) {
