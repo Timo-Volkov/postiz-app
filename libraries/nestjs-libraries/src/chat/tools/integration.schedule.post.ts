@@ -1,6 +1,7 @@
 import { AgentToolInterface } from '@gitroom/nestjs-libraries/chat/agent.tool.interface';
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
+import { selectPostTags } from '@gitroom/nestjs-libraries/database/prisma/posts/select.post.tags';
 import { Injectable } from '@nestjs/common';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
@@ -135,6 +136,7 @@ If validation fails, the result contains output.errors describing what to fix; t
                 .describe(
                   'first item is the post, every other item is the comments'
                 ),
+              tags: z.array(z.string()).optional().describe('Existing workspace tag IDs or exact names from listTagsTool.'),
               settings: z
                 .array(
                   z.object({
@@ -176,6 +178,8 @@ If validation fails, the result contains output.errors describing what to fix; t
           (context?.requestContext as any)?.get('organization') as string
         ).id;
         const finalOutput = [];
+        const availableTags = inputData.socialPost.some(post => post.tags?.length) ? await this._postsService.getTags(organizationId) : [];
+        const selectedTags = inputData.socialPost.map(post => selectPostTags(availableTags, post.tags ?? []));
 
         const integrations = {} as Record<string, Integration>;
         for (const platform of inputData.socialPost) {
@@ -246,7 +250,7 @@ If validation fails, the result contains output.errors describing what to fix; t
           }
         }
 
-        for (const post of inputData.socialPost) {
+        for (const [index, post] of inputData.socialPost.entries()) {
           const integration = integrations[post.integrationId];
 
           if (!integration) {
@@ -257,7 +261,7 @@ If validation fails, the result contains output.errors describing what to fix; t
             date: post.date,
             type: post.type as 'draft' | 'schedule' | 'now',
             shortLink: post.shortLink,
-            tags: [],
+            tags: selectedTags[index],
             posts: [
               {
                 integration,
