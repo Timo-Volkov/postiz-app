@@ -1,6 +1,8 @@
 import { OrganizationService } from '@gitroom/nestjs-libraries/database/prisma/organizations/organization.service';
 import { engagementSettings } from './mcp.engagement.settings';
 import { canMoveCutPost } from './calendar.cut.guard';
+import type { z } from 'zod';
+import type { reschedulePostsSchema } from './reschedule.posts.schema';
 import { planInternalPlugs, validateTextEngagements } from './internal.plug.plan';
 import {
   BadRequestException,
@@ -1392,7 +1394,7 @@ export class PostsService {
   }
 
   // No clipboard state or new posts: use the same guarded date change as the calendar.
-  async reschedulePosts(orgId: string, moves: { id: string; expectedPublishDate: string; date: string }[]) {
+  async reschedulePosts(orgId: string, moves: z.infer<typeof reschedulePostsSchema>['moves']) {
     if (!Array.isArray(moves) || !moves.length || moves.length > 100 ||
         new Set(moves.map(move => move.id)).size !== moves.length) {
       throw new BadRequestException('Supply 1–100 distinct post IDs');

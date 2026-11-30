@@ -8,7 +8,8 @@ export const delayMinutesSchema = z.number().int().refine(
 );
 const target = z.object({ id: z.string().min(1) }).strict();
 const textTarget = target.extend({ text: z.string().trim().min(1) });
-const uniqueTargets = <T extends { id: string }>(targets: T[]) =>
+// id is optional for the type checker only (strictNullChecks is off); the schema requires it.
+const uniqueTargets = <T extends { id?: string }>(targets: T[]) =>
   new Set(targets.map((t) => t.id)).size === targets.length;
 
 export const engagementSchema = z.object({
