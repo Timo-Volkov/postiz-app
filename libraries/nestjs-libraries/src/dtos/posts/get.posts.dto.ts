@@ -19,4 +19,8 @@ export class GetPostsDto {
   @IsOptional()
   @IsIn(['createdAt', 'publishDate'])
   dateField?: 'createdAt' | 'publishDate';
+
+  @IsOptional()
+  @IsIn(['analytics'])
+  view?: 'analytics';
 }

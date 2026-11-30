@@ -157,27 +157,18 @@ export class PostsRepository {
     const startDate = dayjs.utc(query.startDate).toDate();
     const endDate = dayjs.utc(query.endDate).toDate();
 
+    const analytics = query.view === 'analytics';
     const list = await this._post.model.post.findMany({
       where: {
-        AND: [
-          {
-            OR: [
-              {
-                organizationId: orgId,
-              },
-            ],
-          },
-          {
-            ...(query.dateField === 'createdAt'
-              ? { createdAt: { gte: startDate, lt: endDate } }
-              : {
-                  OR: [
-                    { publishDate: { gte: startDate, lte: endDate } },
-                    { intervalInDays: { not: null } },
-                  ],
-                }),
-          },
-        ],
+        organizationId: orgId,
+        ...(query.dateField === 'createdAt'
+          ? { createdAt: { gte: startDate, lt: endDate } }
+          : {
+              OR: [
+                { publishDate: { gte: startDate, lte: endDate } },
+                { intervalInDays: { not: null }, publishDate: { lte: endDate } },
+              ],
+            }),
         integration: {
           deletedAt: null,
           organizationId: orgId,
@@ -188,66 +179,55 @@ export class PostsRepository {
       },
       select: {
         id: true,
-        content: true,
+        content: !analytics,
         publishDate: true,
         createdAt: true,
         releaseURL: true,
-        releaseId: true,
+        releaseId: !analytics,
         state: true,
-        error: true,
+        error: !analytics,
         intervalInDays: true,
-        group: true,
+        group: !analytics,
         creationMethod: true,
-        settings: true,
-        tags: {
-          where: {
-            tag: {
-              deletedAt: null,
-            },
-          },
-          select: {
-            tag: true,
-          },
+        settings: !analytics,
+        tags: analytics ? false : {
+          where: { tag: { deletedAt: null } },
+          select: { tag: true },
         },
         integration: {
           select: {
             id: true,
             providerIdentifier: true,
             name: true,
-            picture: true,
+            picture: !analytics,
           },
         },
       },
     });
 
-    // Creation analytics counts each persisted root once, not virtual recurrences.
-    if (query.dateField === 'createdAt') {
-      return list.map((post) => ({ ...post, error: this.curatedError(post.error) }));
+    const rows = analytics ? list : list.map((post) => ({ ...post, error: this.curatedError(post.error) }));
+    if (query.dateField === 'createdAt') return rows;
+
+    // Expand in one pass. Analytics skips occurrences before the requested range.
+    const result: any[] = [];
+    const day = 86400000;
+    for (const post of rows) {
+      const interval = post.intervalInDays;
+      if (!interval || interval <= 0) {
+        result.push(post);
+        continue;
+      }
+      const step = interval * day;
+      const original = post.publishDate.getTime();
+      let date = original;
+      if (analytics && date < startDate.getTime()) {
+        date += Math.ceil((startDate.getTime() - date) / step) * step;
+      }
+      for (; date <= endDate.getTime(); date += step) {
+        result.push({ ...post, publishDate: new Date(date), actualDate: post.publishDate });
+      }
     }
-
-    return list
-      .map((post) => ({ ...post, error: this.curatedError(post.error) }))
-      .reduce((all, post) => {
-      if (!post.intervalInDays) {
-        return [...all, post];
-      }
-
-      const addMorePosts = [];
-      let startingDate = dayjs.utc(post.publishDate);
-      while (dayjs.utc(endDate).isSameOrAfter(startingDate)) {
-        if (dayjs(startingDate).isSameOrAfter(dayjs.utc(post.publishDate))) {
-          addMorePosts.push({
-            ...post,
-            publishDate: startingDate.toDate(),
-            actualDate: post.publishDate,
-          });
-        }
-
-        startingDate = startingDate.add(post.intervalInDays, 'days');
-      }
-
-      return [...all, ...addMorePosts];
-    }, [] as any[]);
+    return result;
   }
 
   async getPostsList(orgId: string, query: GetPostsListDto) {
