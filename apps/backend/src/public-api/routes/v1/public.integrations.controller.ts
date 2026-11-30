@@ -149,6 +149,7 @@ export class PublicIntegrationsController {
     const posts = await this._postsService.getPosts(org.id, query);
     return {
       posts,
+      ...(query.dateField === 'createdAt' ? { dateField: 'createdAt' } : {}),
       // comments,
     };
   }

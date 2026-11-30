@@ -168,19 +168,14 @@ export class PostsRepository {
             ],
           },
           {
-            OR: [
-              {
-                publishDate: {
-                  gte: startDate,
-                  lte: endDate,
-                },
-              },
-              {
-                intervalInDays: {
-                  not: null,
-                },
-              },
-            ],
+            ...(query.dateField === 'createdAt'
+              ? { createdAt: { gte: startDate, lt: endDate } }
+              : {
+                  OR: [
+                    { publishDate: { gte: startDate, lte: endDate } },
+                    { intervalInDays: { not: null } },
+                  ],
+                }),
           },
         ],
         integration: {
@@ -195,6 +190,7 @@ export class PostsRepository {
         id: true,
         content: true,
         publishDate: true,
+        createdAt: true,
         releaseURL: true,
         releaseId: true,
         state: true,
@@ -223,6 +219,11 @@ export class PostsRepository {
         },
       },
     });
+
+    // Creation analytics counts each persisted root once, not virtual recurrences.
+    if (query.dateField === 'createdAt') {
+      return list.map((post) => ({ ...post, error: this.curatedError(post.error) }));
+    }
 
     return list
       .map((post) => ({ ...post, error: this.curatedError(post.error) }))
