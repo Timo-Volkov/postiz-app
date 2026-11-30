@@ -84,6 +84,14 @@ export class MediaRepository {
     });
   }
 
+  // Soft-delete only: posts can still reference the stored file.
+  removeFromLibrary(org: string, id: string) {
+    return this._media.model.media.updateMany({
+      where: { id, organizationId: org, deletedAt: null, status: { not: 'processing' } },
+      data: { deletedAt: new Date() },
+    });
+  }
+
   deleteMedia(org: string, id: string) {
     return this._media.model.media.update({
       where: {
@@ -130,41 +138,33 @@ export class MediaRepository {
           },
         }
       : {};
-    const query = {
-      where: {
-        organization: {
-          id: org,
-        },
-        deletedAt: null,
-        status: { not: 'processing' },
-        ...searchFilter,
-      },
+    const where = {
+      organizationId: org,
+      deletedAt: null,
+      // Still being normalized: it shows up once the workflow releases it.
+      status: { not: 'processing' },
+      ...searchFilter,
     };
-    const pages = Math.ceil((await this._media.model.media.count(query)) / 18);
-    const results = await this._media.model.media.findMany({
-      where: {
-        organizationId: org,
-        deletedAt: null,
-        // still being normalized: it shows up once the workflow releases it
-        status: { not: 'processing' },
-        ...searchFilter,
-      },
-      orderBy: {
-        createdAt: 'desc',
-      },
-      select: {
-        id: true,
-        name: true,
-        originalName: true,
-        path: true,
-        thumbnail: true,
-        alt: true,
-        thumbnailTimestamp: true,
-        createdAt: true,
-      },
-      skip: pageNum * 18,
-      take: 18,
-    });
+    const [total, results] = await Promise.all([
+      this._media.model.media.count({ where }),
+      this._media.model.media.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          name: true,
+          originalName: true,
+          path: true,
+          thumbnail: true,
+          alt: true,
+          thumbnailTimestamp: true,
+          createdAt: true,
+        },
+        skip: pageNum * 18,
+        take: 18,
+      }),
+    ]);
+    const pages = Math.ceil(total / 18);
 
     return {
       pages,
