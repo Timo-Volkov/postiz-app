@@ -94,6 +94,14 @@ export class MediaService {
     private _temporalService: TemporalService
   ) {}
 
+  async removeFromLibrary(org: string, id: string) {
+    const result = await this._mediaRepository.removeFromLibrary(org, id);
+    if (result.count !== 1) {
+      throw new HttpException('Media not found, already deleted or processing', 404);
+    }
+    return { id, deleted: true, storageDeleted: false };
+  }
+
   async deleteMedia(org: string, id: string) {
     return this._mediaRepository.deleteMedia(org, id);
   }

@@ -309,6 +309,22 @@ export class PublicIntegrationsController {
     };
   }
 
+  @Get('/media/:id')
+  async getMediaById(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string
+  ) {
+    return this._mediaService.getMediaStatus(org.id, id);
+  }
+
+  @Delete('/media/:id')
+  async deleteMedia(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string
+  ) {
+    return this._mediaService.removeFromLibrary(org.id, id);
+  }
+
   @Get('/media/:id/status')
   async getMediaStatus(
     @GetOrgFromRequest() org: Organization,

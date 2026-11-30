@@ -84,6 +84,14 @@ export class MediaRepository {
     });
   }
 
+  // Soft-delete only: posts can still reference the stored file.
+  removeFromLibrary(org: string, id: string) {
+    return this._media.model.media.updateMany({
+      where: { id, organizationId: org, deletedAt: null, status: { not: 'processing' } },
+      data: { deletedAt: new Date() },
+    });
+  }
+
   deleteMedia(org: string, id: string) {
     return this._media.model.media.update({
       where: {
