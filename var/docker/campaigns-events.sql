@@ -20,7 +20,8 @@ CREATE INDEX IF NOT EXISTS "CampaignEvent_organizationId_startAt_idx" ON "Campai
 CREATE INDEX IF NOT EXISTS "CampaignEvent_campaignId_idx" ON "CampaignEvent"("campaignId");
 CREATE TABLE IF NOT EXISTS "CampaignMembership" (
   "postId" TEXT PRIMARY KEY REFERENCES "Post"("id") ON DELETE CASCADE,
-  "campaignId" TEXT NOT NULL REFERENCES "Campaign"("id") ON DELETE CASCADE
+  "campaignId" TEXT NOT NULL REFERENCES "Campaign"("id") ON DELETE CASCADE,
+  "sequenceKey" TEXT UNIQUE
 );
 CREATE INDEX IF NOT EXISTS "CampaignMembership_campaignId_idx" ON "CampaignMembership"("campaignId");
 COMMIT;
