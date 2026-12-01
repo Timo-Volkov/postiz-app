@@ -94,6 +94,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
 
   const { addEditSets, mutate, customClose, dummy } = props;
   const [campaignChoice, setCampaignChoice] = useState<string>();
+  const [flexibility,setFlexibility] = useState<'fixed'|'evergreen'|undefined>();
   const existingCampaigns = new Set([existingData, ...(existingData.siblings || [])].map(p => p.campaignId || ''));
   const campaignValue = campaignChoice ?? (existingCampaigns.size > 1 ? '__keep' : existingData.campaignId || '');
 
@@ -730,6 +731,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
         ...(repeater ? { inter: repeater } : {}),
         tags,
         ...(campaignChoice !== undefined && campaignChoice !== '__keep' ? { campaignId: campaignChoice || null } : {}),
+        ...(flexibility ? {schedulingFlexibility:flexibility} : {}),
         shortLink,
         date: date.utc().format('YYYY-MM-DDTHH:mm:ss'),
         posts,
@@ -819,6 +821,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
       repeater,
       tags,
       campaignChoice,
+      flexibility,
       date,
       channelDates,
       current,
@@ -1134,6 +1137,9 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
             )}
 
             {!dummy && !addEditSets && <CampaignSelector value={campaignValue} onChange={setCampaignChoice} />}
+            {!dummy && !addEditSets && <select aria-label="Scheduling flexibility" className="bg-newColColor rounded p-2" value={flexibility || ''} onChange={e=>setFlexibility((e.target.value || undefined) as 'fixed'|'evergreen'|undefined)}>
+              <option value="">Keep existing / account default</option><option value="fixed">Fixed</option><option value="evergreen">Evergreen</option>
+            </select>}
             {!dummy && (
               <RepeatComponent repeat={repeater} onChange={setRepeater} />
             )}
@@ -1293,6 +1299,9 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
               onClick={() => setMobileSheet('tags')}
             />
             {!dummy && !addEditSets && <CampaignSelector value={campaignValue} onChange={setCampaignChoice} />}
+            {!dummy && !addEditSets && <select aria-label="Scheduling flexibility" className="bg-newColColor rounded p-2" value={flexibility || ''} onChange={e=>setFlexibility((e.target.value || undefined) as 'fixed'|'evergreen'|undefined)}>
+              <option value="">Keep existing / account default</option><option value="fixed">Fixed</option><option value="evergreen">Evergreen</option>
+            </select>}
             <BottomSheetRow
               icon={<RepeatIcon size={24} />}
               label={t('repeat_post', 'Repeat Post')}
