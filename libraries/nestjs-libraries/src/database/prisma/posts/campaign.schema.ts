@@ -41,7 +41,7 @@ export const membershipSchema = z.object({
 }).strict();
 export const eventRangeSchema = z.object({ start: date, end: date }).strict()
   .refine(v => Date.parse(v.end) >= Date.parse(v.start), 'Invalid date range');
-export function parseCampaignInput<T>(schema: z.ZodType<T>, input: unknown): T {
+export function parseCampaignInput<T extends z.ZodTypeAny>(schema: T, input: unknown): z.output<T> {
   const result = schema.safeParse(input);
   if (!result.success) throw new BadRequestException(result.error.issues.map(i => i.message).join('; '));
   return result.data;
