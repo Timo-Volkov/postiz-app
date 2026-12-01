@@ -693,16 +693,6 @@ export class PostsRepository {
         delay: value.delay || 0,
         group,
         batchId: existingBatchId || batchId,
-        ...(!posts.length && campaignId !== undefined ? {
-          campaignMembership: campaignId ? (type === 'create' ? {
-            create: { campaign: { connect: { id: campaignId, organizationId: orgId } } },
-          } : {
-            upsert: {
-              create: { campaign: { connect: { id: campaignId, organizationId: orgId } } },
-              update: { campaign: { connect: { id: campaignId, organizationId: orgId } } },
-            },
-          }) : undefined,
-        } : {}),
         intervalInDays: inter ? +inter : null,
         approvedSubmitForOrder: APPROVED_SUBMIT_FOR_ORDER.NO,
         ...(type === 'create' ? { creationMethod } : {}),
@@ -727,9 +717,20 @@ export class PostsRepository {
             id: value.id || uuidv4(),
             organizationId: orgId,
           },
-          create: { ...updateData('create') },
+          create: {
+            ...updateData('create'),
+            ...(!posts.length && campaignId ? { campaignMembership: {
+              create: { campaign: { connect: { id: campaignId, organizationId: orgId } } },
+            } } : {}),
+          },
           update: {
             ...updateData('update'),
+            ...(!posts.length && campaignId ? { campaignMembership: {
+              upsert: {
+                create: { campaign: { connect: { id: campaignId, organizationId: orgId } } },
+                update: { campaign: { connect: { id: campaignId, organizationId: orgId } } },
+              },
+            } } : {}),
             lastMessage: {
               disconnect: true,
             },
