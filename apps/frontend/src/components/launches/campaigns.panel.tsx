@@ -127,15 +127,15 @@ export function CampaignPanel() {
     setEventEdit(prev => prev ? { ...prev, form: { ...prev.form, [key]: value } } : null);
   const eligible = (detail?.posts || []).filter(p =>
     ['QUEUE', 'DRAFT'].includes(p.state) && !p.intervalInDays && Date.parse(p.publishDate) > Date.now());
-  const bulk = (kind: 'draft' | 'schedule' | 'reschedule') => perform(async () => {
+  const bulk = (kind: 'draft' | 'schedule' | 'reschedule', shiftMetadata = false) => perform(async () => {
     if (!detail) return;
     const items = eligible.filter(p => kind === 'draft' ? p.state === 'QUEUE' : kind === 'schedule' ? p.state === 'DRAFT' : true);
-    if (!items.length) throw new Error('No eligible future posts');
+    if (!items.length && !shiftMetadata) throw new Error('No eligible future posts');
     if (kind === 'reschedule' && (!Number.isInteger(shiftDays) || !shiftDays || Math.abs(shiftDays) > 365))
       throw new Error('Choose a nonzero shift between -365 and 365 days');
     if (!window.confirm(kind === 'schedule' ? 'Schedule ' + items.length + ' draft posts for publication?' :
       kind === 'draft' ? 'Return ' + items.length + ' scheduled posts to draft?' :
-      'Shift ' + items.length + ' future posts by ' + shiftDays + ' days? Published and recurring posts stay unchanged.')) return;
+      'Shift ' + items.length + ' future posts' + (shiftMetadata ? ', campaign dates and upcoming events' : '') + ' by ' + shiftDays + ' days? Published and recurring posts stay unchanged.')) return;
     const moves = items.map(p => ({ id: p.id, expectedPublishDate: fromUtc(p.publishDate).toISOString(),
       ...(kind === 'reschedule' ? { date: fromUtc(p.publishDate).add(shiftDays, 'day').toISOString() } : {}) }));
     if (moves.some(p => 'date' in p && Date.parse(p.date || '') <= Date.now())) throw new Error('Destination must be in the future');
@@ -149,6 +149,17 @@ export function CampaignPanel() {
       } else {
         done += (result.changed || []).length; failed += (result.failed || []).length; skipped += (result.skipped || []).length;
         if (failed) break;
+      }
+    }
+    if (shiftMetadata) {
+      if (done !== items.length || failed || skipped) throw new Error('Post moves incomplete; campaign dates were not shifted');
+      const shift = (date: string | null) => date ? fromUtc(date).add(shiftDays, 'day').toISOString() : null;
+      // Metadata is changed only after every post move was confirmed. API calls are not atomic.
+      const upcoming = detail.events.filter(e => Date.parse(e.startAt) > Date.now());
+      const campaign = campaignPayload(detail.campaign);
+      await request('/posts/campaigns/' + detail.campaign.id, 'PUT', { ...campaign, startAt: shift(campaign.startAt), endAt: shift(campaign.endAt) });
+      for (const event of upcoming) {
+        await request('/posts/events/' + event.id, 'PUT', { ...eventPayload(event), startAt: shift(event.startAt), endAt: shift(event.endAt) });
       }
     }
     setMessage('Updated: ' + done + ' · Skipped: ' + skipped + ' · Failed: ' + failed);
@@ -228,6 +239,7 @@ export function CampaignPanel() {
           <button type="button" className={btn} disabled={busy || !eligible.some(p => p.state === 'QUEUE')} onClick={() => void bulk('draft')}>Bulk draft</button>
           <input aria-label="Shift days" type="number" min={-365} max={365} className={field + ' w-24'} value={shiftDays} onChange={e => setShiftDays(Number(e.target.value))} />
           <button type="button" className={btn} disabled={busy || !eligible.length} onClick={() => void bulk('reschedule')}>Shift future posts (days)</button>
+          <button type="button" className={btn} disabled={busy} onClick={() => void bulk('reschedule', true)}>Shift campaign and upcoming events</button>
         </div>
         <div className="flex gap-2 items-center">
           <select className={field} value={analyticsDays} onChange={e => setAnalyticsDays(Number(e.target.value))}>{[7,30,90].map(d => <option key={d} value={d}>{d} days</option>)}</select>
