@@ -1,4 +1,6 @@
 import { OrganizationService } from '@gitroom/nestjs-libraries/database/prisma/organizations/organization.service';
+import { calendarBulkSchema } from './calendar.bulk.schema';
+import { parseCampaignInput, sequenceGenerateSchema } from './campaign.schema';
 import { engagementSettings } from './mcp.engagement.settings';
 import { canMoveCutPost } from './calendar.cut.guard';
 import type { z } from 'zod';
@@ -72,6 +74,7 @@ import { countLength } from '@gitroom/helpers/utils/count.length';
 type PostWithConditionals = Post & {
   integration?: Integration;
   childrenPost: Post[];
+  campaignMembership?: { campaignId: string } | null;
 };
 
 @Injectable()
@@ -740,6 +743,7 @@ export class PostsService {
   ) {
     return {
       group: posts?.[0]?.group,
+      campaignId: posts[0]?.campaignMembership?.campaignId || null,
       posts: await Promise.all(
         (posts || []).map(async ({ integration, ...post }) => ({
           ...post,
@@ -1125,7 +1129,8 @@ export class PostsService {
     orgId: string,
     body: CreatePostDto,
     creationMethod: CreationMethod,
-    keepGroup = false
+    keepGroup = false,
+    sequenceKey?: string
   ): Promise<any[]> {
     if (body.campaignId !== undefined && body.campaignId !== null) await this.campaigns.get(orgId, body.campaignId);
     const postList = [];
@@ -1173,7 +1178,8 @@ export class PostsService {
         body.inter,
         keepGroup,
         batchId,
-        body.campaignId
+        body.campaignId,
+        sequenceKey
       );
 
       if (!posts?.length) {
@@ -1485,6 +1491,98 @@ export class PostsService {
       }
     }
     return { changed, skipped, failed };
+  }
+
+
+  // Apply the exact, user-reviewed set of IDs. Never select additional posts on
+  // the server after a permission wrapper has checked the request.
+  async campaignBulk(orgId: string, id: string, input: unknown) {
+    const body = parseCampaignInput(calendarBulkSchema, input);
+    if (!['draft', 'schedule', 'reschedule'].includes(body.action.kind))
+      throw new BadRequestException('Unsupported campaign bulk action');
+    const detail = await this.campaigns.detail(orgId, id);
+    const members = new Set(detail.posts.map(p => p.id));
+    if (body.posts.some(p => !members.has(p.id))) throw new BadRequestException('Post is not in this campaign');
+    return this.calendarBulk(orgId, body);
+  }
+
+  async generateCampaignSequence(orgId: string, eventId: string, input: unknown, creationMethod: CreationMethod) {
+    const body = parseCampaignInput(sequenceGenerateSchema, input);
+    const plan = await this.campaigns.plan(orgId, eventId);
+    if (Date.parse(body.expectedStartAt) !== plan.event.startAt.getTime())
+      throw new BadRequestException('Event changed; preview the sequence again');
+    const future = plan.drafts.filter(p => Date.parse(p.date) > Date.now());
+    if (!future.length || future.length * body.integrationIds.length > 100)
+      throw new BadRequestException('Choose between 1 and 100 future draft posts');
+    for (const id of body.integrationIds) {
+      const account = await this._integrationService.getIntegrationById(orgId, id);
+      if (!account || account.disabled || account.inBetweenSteps || account.deletedAt)
+        throw new BadRequestException('Unknown or unavailable channel');
+    }
+    const jobs = future.flatMap(entry => body.integrationIds.map(integrationId => ({
+      entry, integrationId, key: JSON.stringify([eventId, integrationId, entry.offsetDays, entry.label]),
+    })));
+    const created: string[] = [], skipped: string[] = [];
+    // Draft-only, with stable unique keys: re-running the same sequence does
+    // not duplicate existing drafts, even if two requests arrive concurrently.
+    for (const job of jobs) {
+      if (await this.campaigns.hasSequence(job.key)) { skipped.push(job.key); continue; }
+      try {
+        const escape = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const draft = await this.mapTypeToPost({
+          type: 'draft', shortLink: false, tags: [], campaignId: plan.campaignId,
+          date: job.entry.date,
+          posts: [{ integration: { id: job.integrationId }, value: [{ content: '<p>' + escape(job.entry.label + ': ' + plan.event.title) + '</p>', image: [] }], settings: {} }],
+        } as CreatePostDto, orgId);
+        const validation = await this.validatePosts(orgId, draft.posts);
+        if (validation.some(p => p.emptyContent)) throw new BadRequestException('Draft content is empty');
+        const result = await this.createPost(orgId, draft, creationMethod, false, job.key);
+        if (!result[0]?.postId) throw new Error('No post returned');
+        created.push(result[0].postId);
+      } catch {
+        // A competing request may have won the unique-key race. Never retry
+        // a write automatically; report whether the row actually exists.
+        const existing = await this.campaigns.hasSequence(job.key);
+        if (existing) { skipped.push(job.key); continue; }
+        return { created, skipped, uncertain: job.key, notAttempted: jobs.length - created.length - skipped.length - 1 };
+      }
+    }
+    return { created, skipped, uncertain: null, notAttempted: 0 };
+  }
+
+  async campaignAnalytics(orgId: string, campaignId: string, days: number) {
+    if (![7, 30, 90].includes(days)) throw new BadRequestException('Choose 7, 30 or 90 days');
+    const detail = await this.campaigns.detail(orgId, campaignId);
+    const published = detail.posts.filter(p => p.state === 'PUBLISHED');
+    const posts = published.slice(-100);
+    const totals = new Map<string, { platform: string; label: string; total: number; measuredPosts: number }>();
+    let measuredPosts = 0;
+    for (let i = 0; i < posts.length; i += 4) {
+      await Promise.all(posts.slice(i, i + 4).map(async p => {
+        try {
+          const result = await this.checkPostAnalytics(orgId, p.id, days);
+          if (!Array.isArray(result) || !result.length) return;
+          let measured = false;
+          for (const metric of result) {
+            // Rates, averages, and audience sizes must never be summed.
+            if ((metric as AnalyticsData & { average?: boolean }).average ||
+                !/^(impressions?|views?|video views?|likes?|reactions?|shares?|retweets?|reposts?|replies|comments?|quotes?|bookmarks?|saves?|clicks?|engagements?)$/i.test(metric.label)) continue;
+            const values = metric.data.map(d => Number(d.total));
+            if (!values.length || values.some(v => !Number.isFinite(v) || v < 0)) continue;
+            const platform = p.integration.providerIdentifier;
+            const key = platform + ':' + metric.label.toLowerCase();
+            const row = totals.get(key) || { platform, label: metric.label, total: 0, measuredPosts: 0 };
+            row.total += values.reduce((a, b) => a + b, 0);
+            row.measuredPosts++;
+            totals.set(key, row);
+            measured = true;
+          }
+          if (measured) measuredPosts++;
+        } catch { /* Missing platform analytics are coverage gaps, not zeros. */ }
+      }));
+    }
+    return { metrics: Array.from(totals.values()), publishedPosts: published.length,
+      requestedPosts: posts.length, measuredPosts, days, partial: measuredPosts < published.length };
   }
 
   // No clipboard state or new posts: use the same guarded date change as the calendar.
