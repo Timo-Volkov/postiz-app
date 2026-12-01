@@ -162,6 +162,7 @@ export async function postWorkflowV112({
   }
 
   if (!postNow && firstPost.state !== 'QUEUE') {
+    if (firstPost.state === 'DRAFT' && patched('calendar-draft-start-guard-v1')) return;
     await changeState(firstPost.id, 'ERROR', 'Already posted', [firstPost]);
     return;
   }
@@ -189,6 +190,11 @@ export async function postWorkflowV112({
     await changeState(postId, 'ERROR', 'No Post');
     return;
   }
+
+  // A stale timer must not publish a post moved back to Draft or rescheduled
+  // while the workflow was sleeping. The patch marker protects replay.
+  if (patched('calendar-bulk-resume-guard-v1') && !postNow &&
+      (post.state !== 'QUEUE' || (!post.intervalInDays && dayjs(post.publishDate).isAfter(dayjs())))) return;
 
   // if refresh is needed from last time, let's inform the user
   if (post.integration?.refreshNeeded) {
