@@ -47,6 +47,16 @@ export class PostsController {
   ) {}
 
 
+  @Get('/evergreen/rules')
+  evergreenRules(@GetOrgFromRequest() org: Organization) { return this._postsService.evergreen.rules(org.id); }
+  @Put('/evergreen/rules/:id')
+  evergreenDefault(@GetOrgFromRequest() org: Organization,@Param('id') id:string,@Body() body:unknown) { return this._postsService.setEvergreenDefault(org.id,id,body); }
+  @Post('/evergreen/preview')
+  evergreenPreview(@GetOrgFromRequest() org: Organization,@Body() body:unknown) { return this._postsService.previewEvergreen(org.id,body); }
+  @Post('/evergreen/apply')
+  @CheckPolicies([AuthorizationActions.Create, Sections.POSTS_PER_MONTH])
+  evergreenApply(@GetOrgFromRequest() org: Organization,@Body() body:unknown) { return this._postsService.applyEvergreen(org.id,body); }
+
   @Get('/campaigns')
   listCampaigns(@GetOrgFromRequest() org: Organization) {
     return this._postsService.campaigns.list(org.id);
