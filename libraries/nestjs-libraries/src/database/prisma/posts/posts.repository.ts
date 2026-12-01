@@ -640,7 +640,8 @@ export class PostsRepository {
     batchId?: string,
     campaignId?: string | null,
     sequenceKey?: string,
-    evergreen?: boolean
+    evergreen?: boolean,
+    defaultEvergreen = false
   ) {
     const posts: Post[] = [];
     const uuid = uuidv4();
@@ -695,7 +696,7 @@ export class PostsRepository {
               },
             }
           : {}),
-        ...(!posts.length && evergreen !== undefined ? { evergreen } : {}),
+        ...(!posts.length && (evergreen !== undefined || type === 'create') ? { evergreen: evergreen ?? defaultEvergreen } : {}),
         content: value.content,
         delay: value.delay || 0,
         group,
