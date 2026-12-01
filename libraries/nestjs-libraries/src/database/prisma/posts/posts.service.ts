@@ -1127,6 +1127,7 @@ export class PostsService {
     creationMethod: CreationMethod,
     keepGroup = false
   ): Promise<any[]> {
+    if (body.campaignId !== undefined && body.campaignId !== null) await this.campaigns.get(orgId, body.campaignId);
     const postList = [];
     const batchId = uuidv4();
     for (const post of body.posts) {
@@ -1171,7 +1172,8 @@ export class PostsService {
         creationMethod,
         body.inter,
         keepGroup,
-        batchId
+        batchId,
+        body.campaignId
       );
 
       if (!posts?.length) {
