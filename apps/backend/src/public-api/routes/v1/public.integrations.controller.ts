@@ -131,6 +131,23 @@ export class PublicIntegrationsController {
     return this._postsService.campaigns.removeEvent(org.id, id);
   }
 
+
+  @Post('/campaigns/:id/bulk')
+  campaignBulk(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: unknown) {
+    return this._postsService.campaignBulk(org.id, id, body);
+  }
+
+  @Get('/campaigns/:id/analytics')
+  campaignAnalytics(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Query('days') days: string) {
+    return this._postsService.campaignAnalytics(org.id, id, Number(days || 30));
+  }
+
+  @Post('/events/:id/sequence')
+  @CheckPolicies([AuthorizationActions.Create, Sections.POSTS_PER_MONTH])
+  generateCampaignSequence(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: unknown) {
+    return this._postsService.generateCampaignSequence(org.id, id, body, 'API');
+  }
+
   @Get('/events/:id/sequence')
   planCampaignEvent(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
     return this._postsService.campaigns.plan(org.id, id);
