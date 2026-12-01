@@ -76,6 +76,7 @@ type PostWithConditionals = Post & {
 
 @Injectable()
 export class PostsService {
+  get campaigns() { return this._postRepository.campaigns; }
   private storage = UploadFactory.createStorage();
   constructor(
     private _postRepository: PostsRepository,
