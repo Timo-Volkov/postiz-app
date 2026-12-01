@@ -80,6 +80,62 @@ export class PublicIntegrationsController {
     private _subscriptionService: SubscriptionService
   ) {}
 
+
+  @Get('/campaigns')
+  listCampaigns(@GetOrgFromRequest() org: Organization) {
+    return this._postsService.campaigns.list(org.id);
+  }
+
+  @Get('/campaigns/:id')
+  getCampaign(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    return this._postsService.campaigns.detail(org.id, id);
+  }
+
+  @Post('/campaigns')
+  createCampaign(@GetOrgFromRequest() org: Organization, @Body() body: unknown) {
+    return this._postsService.campaigns.save(org.id, body);
+  }
+
+  @Put('/campaigns/:id')
+  updateCampaign(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: unknown) {
+    return this._postsService.campaigns.save(org.id, body, id);
+  }
+
+  @Delete('/campaigns/:id')
+  deleteCampaign(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    return this._postsService.campaigns.remove(org.id, id);
+  }
+
+  @Put('/campaign-memberships')
+  assignCampaign(@GetOrgFromRequest() org: Organization, @Body() body: unknown) {
+    return this._postsService.campaigns.assign(org.id, body);
+  }
+
+  @Get('/events')
+  listCampaignEvents(@GetOrgFromRequest() org: Organization, @Query('start') start: string, @Query('end') end: string) {
+    return this._postsService.campaigns.events(org.id, { start, end });
+  }
+
+  @Post('/events')
+  createCampaignEvent(@GetOrgFromRequest() org: Organization, @Body() body: unknown) {
+    return this._postsService.campaigns.saveEvent(org.id, body);
+  }
+
+  @Put('/events/:id')
+  updateCampaignEvent(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: unknown) {
+    return this._postsService.campaigns.saveEvent(org.id, body, id);
+  }
+
+  @Delete('/events/:id')
+  deleteCampaignEvent(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    return this._postsService.campaigns.removeEvent(org.id, id);
+  }
+
+  @Get('/events/:id/sequence')
+  planCampaignEvent(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    return this._postsService.campaigns.plan(org.id, id);
+  }
+
   @Post('/upload')
   @UseInterceptors(FileInterceptor('file', streamUploadOptions()))
   async uploadSimple(
