@@ -4,6 +4,7 @@ import { Post as PostBody } from '@gitroom/nestjs-libraries/dtos/posts/create.po
 import {
   APPROVED_SUBMIT_FOR_ORDER,
   CreationMethod,
+  Prisma,
   Post,
   State,
 } from '@prisma/client';
@@ -532,6 +533,22 @@ export class PostsRepository {
         postId: { in: postIds },
       },
       orderBy: { createdAt: 'desc' },
+    });
+  }
+
+
+  // Compare-and-swap prevents a stale selection from modifying an edited,
+  // deleted or already-due post. Nested tag operations are atomic per post.
+  updateCalendarPost(orgId: string, post: Post, data: Prisma.PostUpdateInput) {
+    return this._post.model.post.update({
+      where: {
+        id: post.id, organizationId: orgId,
+        state: post.state, updatedAt: post.updatedAt,
+        publishDate: { equals: post.publishDate, gt: new Date() },
+        deletedAt: null, parentPostId: null,
+        OR: [{ intervalInDays: null }, { intervalInDays: 0 }],
+      },
+      data,
     });
   }
 

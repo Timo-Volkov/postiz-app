@@ -66,6 +66,7 @@ import {
 } from '@gitroom/frontend/components/layout/set.timezone';
 import { Button } from '@gitroom/react/form/button';
 import { ChevronUpIcon } from '@gitroom/frontend/components/ui/icons';
+import { CalendarBulkMenu, calendarBulkItems, BulkAction } from './calendar.bulk.menu';
 
 // Extend dayjs with necessary plugins
 extend(isSameOrAfter);
@@ -573,7 +574,7 @@ const sameSelection = (a: Set<string>, b: Set<string>) =>
   a.size === b.size && Array.from(a).every((id) => b.has(id));
 
 export const WeekView = () => {
-  const { startDate, endDate, customer, selectedChannels, posts, loading, reloadCalendarView } = useCalendar();
+  const { startDate, endDate, customer, selectedChannels, posts, integrations, loading, reloadCalendarView } = useCalendar();
   const fetch = useFetch();
   const toaster = useToaster();
   const t = useT();
@@ -589,6 +590,61 @@ export const WeekView = () => {
   }, []);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const moving = useRef(false);
+  const [bulkMenu, setBulkMenu] = useState<{ x: number; y: number } | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const selectedPosts = useMemo(() => posts.filter((post) => selected.has(post.id)), [posts, selected]);
+  const runBulk = async (action: BulkAction, date?: string) => {
+    if (moving.current || loading || !selectedPosts.length || selectedPosts.length !== selected.size) return;
+    if (selectedPosts.some((post) => !canSelectPost(post))) {
+      toaster.show(t('calendar_cut_invalid', 'Some selected posts are no longer movable. Refresh the calendar.'), 'warning');
+      setBulkMenu(null);
+      reloadCalendarView();
+      return;
+    }
+    const items = calendarBulkItems(selectedPosts, date);
+    if (action.kind === 'reschedule' && items.some((item) => !item.date || Date.parse(item.date) <= Date.now())) {
+      toaster.show(t('calendar_bulk_future_date', 'Choose future dates for all selected posts.'), 'warning');
+      return;
+    }
+    moving.current = true;
+    setBulkBusy(true);
+    let completed = 0, skipped = 0, failed = 0;
+    try {
+      // The server bounds requests to 100 posts. Stop on an uncertain response;
+      // never retry an operation automatically, especially Send now.
+      for (let i = 0; i < items.length; i += 100) {
+        const batch = items.slice(i, i + 100);
+        const response = await Promise.race([
+          fetch('/posts/calendar/bulk', { method: 'PUT', body: JSON.stringify({ posts: batch, action }) }),
+          timer(120000).then(() => { throw new Error('Request timed out'); }),
+        ]);
+        if (!response.ok) throw new Error('Bulk action failed');
+        const result = await response.json();
+        if (action.kind === 'reschedule') {
+          if (!Array.isArray(result.moved)) throw new Error('Invalid response');
+          completed += result.moved.length;
+          if (result.uncertain || result.notAttempted?.length) throw new Error('Uncertain move');
+        } else {
+          if (!Array.isArray(result.changed) || !Array.isArray(result.skipped) || !Array.isArray(result.failed)) throw new Error('Invalid response');
+          completed += result.changed.length;
+          skipped += result.skipped.length;
+          failed += result.failed.length;
+        }
+      }
+      toaster.show(
+        t('calendar_bulk_result', 'Updated / skipped / failed') + `: ${completed} / ${skipped} / ${failed}`,
+        failed || skipped ? 'warning' : 'success'
+      );
+    } catch {
+      toaster.show(t('calendar_bulk_uncertain', 'Could not confirm all changes. Check the calendar before retrying.') + ` (${completed}/${items.length})`, 'warning');
+    } finally {
+      moving.current = false;
+      setBulkBusy(false);
+      setBulkMenu(null);
+      setSelected(new Set());
+      reloadCalendarView();
+    }
+  };
   const grid = useRef<HTMLDivElement>(null);
   const skipClick = useRef(false);
   const [box, setBox] = useState<SelectionBox | null>(null);
@@ -706,6 +762,7 @@ export const WeekView = () => {
 
   useEffect(() => {
     setSelected(new Set());
+    setBulkMenu(null);
     gesture.current = null;
     setBox(null);
   }, [startDate, endDate, customer, selectedChannels]);
@@ -894,6 +951,13 @@ export const WeekView = () => {
           tabIndex={-1}
           onScroll={updateSelection}
           onPointerDownCapture={startSelection}
+          onContextMenuCapture={(event) => {
+            const card = (event.target as Element).closest<HTMLElement>('[data-calendar-selectable]');
+            if (!card || !selected.has(card.dataset.calendarSelectable!) || moving.current || loading) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setBulkMenu({ x: event.clientX, y: event.clientY });
+          }}
           onClickCapture={(event) => {
             if (skipClick.current && event.detail !== 0) {
               skipClick.current = false;
@@ -949,6 +1013,15 @@ export const WeekView = () => {
           <WeekNowLine days={localizedDays.map((day) => day.date)} />
         </div>
       </div>
+      {bulkMenu && selectedPosts.length > 0 && (
+        <CalendarBulkMenu
+          position={bulkMenu} posts={selectedPosts} integrations={integrations} busy={bulkBusy}
+          onClose={() => setBulkMenu(null)}
+          onSelectAll={() => setSelected(new Set(posts.filter((post) => !cutIds.has(post.id) && canSelectPost(post)).map((post) => post.id)))}
+          onDeselectAll={() => { setSelected(new Set()); setBulkMenu(null); }}
+          onSubmit={runBulk}
+        />
+      )}
       {box && createPortal(
         <div
           aria-hidden="true"
