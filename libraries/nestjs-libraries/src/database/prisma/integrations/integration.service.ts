@@ -1,3 +1,4 @@
+import { readGlobalPlugIds } from '@gitroom/helpers/utils/global.plug.selection';
 import { isAvailableEngagementAccount } from '../posts/internal.plug.plan';
 import { isCommentPlug, isRepostPlug } from '@gitroom/helpers/utils/repost.mode';
 import {
@@ -685,17 +686,32 @@ export class IntegrationService {
   async processPlugs(data: {
     plugId: string;
     postId: string;
+    sourcePostId?: string;
     delay: number;
     totalRuns: number;
     currentRun: number;
   }) {
+    // Old workflow histories lack an explicit opt-in. Never publish from them.
+    if (!data.sourcePostId) return true;
     const getPlugById = await this._integrationRepository.getPlug(data.plugId);
-    if (!getPlugById) {
-      return true;
-    }
+    if (!getPlugById?.activated) return true;
+    const account = getPlugById.integration;
+    if (account.organizationId !== getPlugById.organizationId ||
+        account.deletedAt || account.disabled || account.inBetweenSteps) return true;
+
+    const source = await this._integrationRepository.getPostGlobalPlugSettings(
+      getPlugById.organizationId, account.id, data.sourcePostId
+    );
+    if (!readGlobalPlugIds(source?.settings).has(data.plugId)) return true;
+
+    // Re-check the provider allowlist at execution, not just at scheduling.
+    const definition = this._integrationManager.getAllPlugs()
+      .find((p) => p.identifier === account.providerIdentifier)
+      ?.plugs.find((p: any) => p.methodName === getPlugById.plugFunction);
+    if (!definition) return true;
 
     const integration = this._integrationManager.getSocialIntegration(
-      getPlugById.integration.providerIdentifier
+      account.providerIdentifier
     );
 
     // @ts-ignore
@@ -724,15 +740,32 @@ export class IntegrationService {
     integrationId: string,
     body: PlugDto
   ) {
-    const { activated } = await this._integrationRepository.createOrUpdatePlug(
-      orgId,
-      integrationId,
-      body
-    );
-
-    return {
-      activated,
-    };
+    const account = await this.getIntegrationById(orgId, integrationId);
+    if (!account || account.deletedAt) {
+      throw new HttpException('Integration not found', HttpStatus.NOT_FOUND);
+    }
+    const definition = this._integrationManager.getAllPlugs()
+      .find((p) => p.identifier === account.providerIdentifier)
+      ?.plugs.find((p: any) => p.methodName === body.func);
+    if (!definition) {
+      throw new HttpException('Unsupported plug', HttpStatus.BAD_REQUEST);
+    }
+    const expected = new Set<string>(definition.fields.map((field: any) => field.name));
+    if (!Array.isArray(body.fields) || body.fields.length !== expected.size ||
+        body.fields.some((field) => !field || !expected.delete(field.name) || typeof field.value !== 'string')) {
+      throw new HttpException('Invalid plug fields', HttpStatus.BAD_REQUEST);
+    }
+    try {
+      const { activated } = await this._integrationRepository.createOrUpdatePlug(
+        orgId, integrationId, body
+      );
+      return { activated };
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'P2002') {
+        throw new HttpException('A preset with this name already exists', HttpStatus.CONFLICT);
+      }
+      throw error;
+    }
   }
 
   async changePlugActivation(orgId: string, plugId: string, status: boolean) {
@@ -746,8 +779,12 @@ export class IntegrationService {
     return { id };
   }
 
-  async getPlugs(orgId: string, integrationId: string) {
-    return this._integrationRepository.getPlugs(orgId, integrationId);
+  getPostGlobalPlugSettings(orgId: string, integrationId: string, postId: string) {
+    return this._integrationRepository.getPostGlobalPlugSettings(orgId, integrationId, postId);
+  }
+
+  async getPlugs(orgId: string, integrationId: string, ids?: string[]) {
+    return this._integrationRepository.getPlugs(orgId, integrationId, ids);
   }
 
   async loadExisingData(
