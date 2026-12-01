@@ -603,6 +603,24 @@ export const WeekView = () => {
       reloadCalendarView();
       return;
     }
+    if (action.kind === 'insertEvergreen') {
+      setBulkBusy(true); moving.current = true;
+      try {
+        const postIds = selectedPosts.map(p=>p.id);
+        const preview = await fetch('/posts/evergreen/preview',{method:'POST',body:JSON.stringify({postIds})});
+        const plan = await preview.json();
+        if (!preview.ok) throw new Error(plan.message || 'Could not preview');
+        const changes = plan.changes as {id:string;kind:string;expectedPublishDate:string;date:string;integrationId:string}[];
+        if (!window.confirm('Insert ' + postIds.length + ' draft(s) and shift ' + changes.filter(c=>c.kind==='shift').length + ' evergreen post(s)?\n' + changes.map(c=>c.kind+' '+c.id+': '+fromUtc(c.expectedPublishDate).format('DD MMM HH:mm')+' → '+fromUtc(c.date).format('DD MMM HH:mm')).join('\n'))) return;
+        const response = await fetch('/posts/evergreen/apply',{method:'POST',body:JSON.stringify({postIds,changes})});
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || 'Could not apply plan');
+        if (result.workflowFailed?.length) throw new Error('Dates saved; workflow restart failed for '+result.workflowFailed.join(', ')+'. Inspect before retrying.');
+        toaster.show('Evergreen queue updated');
+      } catch (e) { toaster.show((e as Error).message,'warning'); }
+      finally { setBulkBusy(false); moving.current=false; setBulkMenu(null); reloadCalendarView(); }
+      return;
+    }
     const items = calendarBulkItems(selectedPosts, date);
     if (action.kind === 'reschedule' && items.some((item) => !item.date || Date.parse(item.date) <= Date.now())) {
       toaster.show(t('calendar_bulk_future_date', 'Choose future dates for all selected posts.'), 'warning');
