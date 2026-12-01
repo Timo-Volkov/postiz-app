@@ -18,6 +18,8 @@ export type BulkAction =
   | { kind: 'reschedule' | 'send' | 'draft' | 'schedule' }
   | { kind: 'tags' | 'plugs'; add: string[]; remove: string[] }
   | { kind: 'reposts'; targets: string[] }
+  | { kind: 'flexibility'; evergreen: boolean }
+  | { kind: 'insertEvergreen' }
   | { kind: 'campaign'; campaignId: string | null };
 
 type Changes = Record<string, boolean>;
@@ -129,6 +131,9 @@ export function CalendarBulkMenu({ position, posts, integrations, busy, onClose,
           {button(t('calendar_add_reposts', 'Add reposts'), () => open('reposts'), !eligible.length)}
           {button(t('calendar_edit_auto_plugs', 'Edit Auto Plugs'), () => open('plugs'))}
           <hr className="border-tableBorder" />
+          {button('Mark as Evergreen', () => void onSubmit({kind:'flexibility',evergreen:true}))}
+          {button('Mark as Fixed', () => void onSubmit({kind:'flexibility',evergreen:false}))}
+          {button('Insert & shift evergreen', () => void onSubmit({kind:'insertEvergreen'}), !posts.every(p=>p.state==='DRAFT'))}
           {button(t('calendar_set_draft', 'Set as draft'), () => void onSubmit({ kind: 'draft' }), !posts.some((p) => p.state === 'QUEUE'))}
           {button(t('calendar_set_scheduled', 'Set as scheduled'), () => void onSubmit({ kind: 'schedule' }), !posts.some((p) => p.state === 'DRAFT'))}
           <hr className="border-tableBorder" />
