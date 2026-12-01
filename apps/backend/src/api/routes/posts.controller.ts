@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -10,6 +11,7 @@ import {
   Query,
   Res,
 } from '@nestjs/common';
+import { calendarBulkSchema } from '@gitroom/nestjs-libraries/database/prisma/posts/calendar.bulk.schema';
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
 import { Organization, User } from '@prisma/client';
@@ -291,6 +293,13 @@ export class PostsController {
     @Param('group') group: string
   ) {
     return this._postsService.deletePost(org.id, group);
+  }
+
+  @Put('/calendar/bulk')
+  async calendarBulk(@GetOrgFromRequest() org: Organization, @Body() rawBody: unknown) {
+    const parsed = calendarBulkSchema.safeParse(rawBody);
+    if (!parsed.success) throw new BadRequestException('Invalid calendar bulk request');
+    return this._postsService.calendarBulk(org.id, parsed.data);
   }
 
   @Put('/:id/date')
