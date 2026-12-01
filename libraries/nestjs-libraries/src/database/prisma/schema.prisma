@@ -22,6 +22,8 @@ model Organization {
   isTrailing          Boolean              @default(false)
   shortlink           ShortLinkPreference  @default(ASK)
   defaultDelay        Int                  @default(-30)
+  campaigns           Campaign[]
+  campaignEvents      CampaignEvent[]
   autoPost            AutoPost[]
   Comments            Comments[]
   credits             Credits[]
@@ -385,6 +387,7 @@ model Integration {
   updatedAt             DateTime?              @updatedAt
   inBetweenSteps        Boolean                @default(false)
   refreshNeeded         Boolean                @default(false)
+  defaultEvergreen      Boolean                @default(false)
   postingTimes          String                 @default("[{\"time\":120}, {\"time\":400}, {\"time\":700}]")
   customInstanceDetails String?
   customerId            String?
@@ -494,6 +497,8 @@ model Post {
   submittedForOrder          Orders?                   @relation(fields: [submittedForOrderId], references: [id])
   submittedForOrganization   Organization?             @relation("submittedForOrg", fields: [submittedForOrganizationId], references: [id])
   tags                       TagsPosts[]
+  evergreen                  Boolean                   @default(false)
+  campaignMembership         CampaignMembership?
 
   @@index([group])
   @@index([batchId])
@@ -1840,4 +1845,55 @@ model Announcement {
   description String
   color       AnnouncementColor @default(INFO)
   createdAt   DateTime          @default(now())
+}
+
+model Campaign {
+  id             String               @id @default(uuid())
+  organizationId String
+  name           String
+  color          String               @default("#808080")
+  description    String               @default("")
+  instructions   String               @default("")
+  startAt        DateTime?
+  endAt          DateTime?
+  status         String               @default("planned")
+  links          Json                 @default("[]")
+  sequence       Json                 @default("[]")
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  organization   Organization         @relation(fields: [organizationId], references: [id])
+  events         CampaignEvent[]
+  memberships    CampaignMembership[]
+
+  @@index([organizationId])
+}
+
+model CampaignEvent {
+  id             String       @id @default(uuid())
+  organizationId String
+  campaignId     String?
+  title          String
+  startAt        DateTime
+  endAt          DateTime?
+  location       String       @default("")
+  onlineUrl      String?
+  registrationUrl String?
+  replayUrl      String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  campaign       Campaign?    @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, startAt])
+  @@index([campaignId])
+}
+
+model CampaignMembership {
+  postId      String   @id
+  campaignId  String
+  sequenceKey String?  @unique
+  post       Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId])
 }

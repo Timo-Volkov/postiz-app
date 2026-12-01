@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Post, Integration, Tags } from '@prisma/client';
+import { CampaignSelector } from './campaigns.panel';
 import { Integrations } from './calendar.context';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { useGlobalPlugOptions } from '@gitroom/frontend/components/new-launch/global.plugs.section';
@@ -16,7 +17,10 @@ export type BulkPost = Post & { integration: Integration; tags: { tag: Tags }[] 
 export type BulkAction =
   | { kind: 'reschedule' | 'send' | 'draft' | 'schedule' }
   | { kind: 'tags' | 'plugs'; add: string[]; remove: string[] }
-  | { kind: 'reposts'; targets: string[] };
+  | { kind: 'reposts'; targets: string[] }
+  | { kind: 'flexibility'; evergreen: boolean }
+  | { kind: 'insertEvergreen' }
+  | { kind: 'campaign'; campaignId: string | null };
 
 type Changes = Record<string, boolean>;
 const triState = (count: number, total: number) => count === 0 ? 0 : count === total ? 2 : 1;
@@ -74,7 +78,8 @@ export function CalendarBulkMenu({ position, posts, integrations, busy, onClose,
   const fetch = useFetch();
   const t = useT();
   const panel = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<'menu' | 'tags' | 'reposts' | 'plugs' | 'reschedule'>('menu');
+  const [view, setView] = useState<'menu' | 'tags' | 'reposts' | 'plugs' | 'reschedule' | 'campaign'>('menu');
+  const [campaignChoice, setCampaignChoice] = useState('__keep');
   const [tagList, setTagList] = useState<Tags[] | null>(null);
   const [tagError, setTagError] = useState(false);
   const [changes, setChanges] = useState<Changes>({});
@@ -121,10 +126,14 @@ export function CalendarBulkMenu({ position, posts, integrations, busy, onClose,
             if (window.confirm(t('calendar_confirm_send','Send all selected posts now? This includes drafts.'))) void onSubmit({ kind: 'send' });
           })}
           <hr className="border-tableBorder" />
+          {button(t('assign_campaign', 'Assign campaign'), () => { setCampaignChoice('__keep'); open('campaign'); })}
           {button(t('calendar_edit_tags', 'Edit tags'), () => open('tags'))}
           {button(t('calendar_add_reposts', 'Add reposts'), () => open('reposts'), !eligible.length)}
           {button(t('calendar_edit_auto_plugs', 'Edit Auto Plugs'), () => open('plugs'))}
           <hr className="border-tableBorder" />
+          {button('Mark as Evergreen', () => void onSubmit({kind:'flexibility',evergreen:true}))}
+          {button('Mark as Fixed', () => void onSubmit({kind:'flexibility',evergreen:false}))}
+          {button('Insert & shift evergreen', () => void onSubmit({kind:'insertEvergreen'}), !posts.every(p=>p.state==='DRAFT'))}
           {button(t('calendar_set_draft', 'Set as draft'), () => void onSubmit({ kind: 'draft' }), !posts.some((p) => p.state === 'QUEUE'))}
           {button(t('calendar_set_scheduled', 'Set as scheduled'), () => void onSubmit({ kind: 'schedule' }), !posts.some((p) => p.state === 'DRAFT'))}
           <hr className="border-tableBorder" />
@@ -138,6 +147,10 @@ export function CalendarBulkMenu({ position, posts, integrations, busy, onClose,
               onChange={(e) => setDate(e.target.value)} className="bg-newColColor rounded p-2 mx-2" />
             <span className="text-xs opacity-70 px-2">{t('calendar_keep_times','Keep local times and relative days.')}</span>
             {button(t('apply','Apply'), () => void onSubmit({ kind: 'reschedule' }, date), !date)}
+          </>}
+          {view === 'campaign' && <>
+            <CampaignSelector value={campaignChoice} onChange={setCampaignChoice} disabled={busy} />
+            {button(t('apply','Apply'), () => void onSubmit({kind:'campaign', campaignId: campaignChoice || null}), campaignChoice === '__keep')}
           </>}
           {view === 'tags' && <>
             {tagError ? <span className="px-2 text-xs">{t('calendar_tags_failed','Could not load tags')}</span> :

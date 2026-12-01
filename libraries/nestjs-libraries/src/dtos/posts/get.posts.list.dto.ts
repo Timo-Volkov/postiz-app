@@ -30,6 +30,10 @@ export class GetPostsListDto {
   customer?: string;
 
   @IsOptional()
+  @IsString()
+  campaignId?: string;
+
+  @IsOptional()
   @IsArray()
   @IsString({ each: true })
   @Transform(({ value }) => (value ? value.split(',') : []))

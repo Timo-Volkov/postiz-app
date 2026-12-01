@@ -66,6 +66,7 @@ import {
 } from '@gitroom/frontend/components/layout/set.timezone';
 import { Button } from '@gitroom/react/form/button';
 import { ChevronUpIcon } from '@gitroom/frontend/components/ui/icons';
+import { CampaignPanel, CalendarEventCards } from './campaigns.panel';
 import { CalendarBulkMenu, calendarBulkItems, BulkAction } from './calendar.bulk.menu';
 
 // Extend dayjs with necessary plugins
@@ -492,6 +493,7 @@ export const DayView = () => {
   return (
     <div className="flex flex-col gap-[10px] flex-1 relative">
       <div className="absolute start-0 top-0 w-full h-full flex flex-col overflow-auto scrollbar scrollbar-thumb-fifth scrollbar-track-newBgColor">
+        <CalendarEventCards day={startDate} />
         {options.map((option, index) => (
           <Fragment key={option[0].time}>
             {/* sits in the 20px gap under the previous slot */}
@@ -601,6 +603,24 @@ export const WeekView = () => {
       reloadCalendarView();
       return;
     }
+    if (action.kind === 'insertEvergreen') {
+      setBulkBusy(true); moving.current = true;
+      try {
+        const postIds = selectedPosts.map(p=>p.id);
+        const preview = await fetch('/posts/evergreen/preview',{method:'POST',body:JSON.stringify({postIds})});
+        const plan = await preview.json();
+        if (!preview.ok) throw new Error(plan.message || 'Could not preview');
+        const changes = plan.changes as {id:string;kind:string;expectedPublishDate:string;date:string;integrationId:string}[];
+        if (!window.confirm('Insert ' + postIds.length + ' draft(s) and shift ' + changes.filter(c=>c.kind==='shift').length + ' evergreen post(s)?\n' + changes.map(c=>c.kind+' '+c.id+': '+fromUtc(c.expectedPublishDate).format('DD MMM HH:mm')+' → '+fromUtc(c.date).format('DD MMM HH:mm')).join('\n'))) return;
+        const response = await fetch('/posts/evergreen/apply',{method:'POST',body:JSON.stringify({postIds,changes})});
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || 'Could not apply plan');
+        if (result.workflowFailed?.length) throw new Error('Dates saved; workflow restart failed for '+result.workflowFailed.join(', ')+'. Inspect before retrying.');
+        toaster.show('Evergreen queue updated');
+      } catch (e) { toaster.show((e as Error).message,'warning'); }
+      finally { setBulkBusy(false); moving.current=false; setBulkMenu(null); reloadCalendarView(); }
+      return;
+    }
     const items = calendarBulkItems(selectedPosts, date);
     if (action.kind === 'reschedule' && items.some((item) => !item.date || Date.parse(item.date) <= Date.now())) {
       toaster.show(t('calendar_bulk_future_date', 'Choose future dates for all selected posts.'), 'warning');
@@ -615,12 +635,16 @@ export const WeekView = () => {
       for (let i = 0; i < items.length; i += 100) {
         const batch = items.slice(i, i + 100);
         const response = await Promise.race([
-          fetch('/posts/calendar/bulk', { method: 'PUT', body: JSON.stringify({ posts: batch, action }) }),
+          action.kind === 'campaign'
+            ? fetch('/posts/campaign-memberships', { method: 'PUT', body: JSON.stringify({ postIds: batch.map(p => p.id), campaignId: action.campaignId }) })
+            : fetch('/posts/calendar/bulk', { method: 'PUT', body: JSON.stringify({ posts: batch, action }) }),
           timer(120000).then(() => { throw new Error('Request timed out'); }),
         ]);
         if (!response.ok) throw new Error('Bulk action failed');
         const result = await response.json();
-        if (action.kind === 'reschedule') {
+        if (action.kind === 'campaign') {
+          completed += batch.length;
+        } else if (action.kind === 'reschedule') {
           if (!Array.isArray(result.moved)) throw new Error('Invalid response');
           completed += result.moved.length;
           if (result.uncertain || result.notAttempted?.length) throw new Error('Uncertain move');
@@ -970,7 +994,7 @@ export const WeekView = () => {
           {localizedDays.map((day, index) => (
             <div
               key={day.name}
-              className="p-2 text-center bg-newTableHeader flex justify-center items-center flex-col h-[62px] rounded-[8px] sticky top-0 z-[20]"
+              className="p-2 text-center bg-newTableHeader flex justify-center items-center flex-col min-h-[62px] rounded-[8px] sticky top-0 z-[20]"
             >
               <div className="text-[14px] font-[500] text-newTableText">
                 {day.name}
@@ -987,6 +1011,7 @@ export const WeekView = () => {
                 )}
                 {day.day}
               </div>
+              <CalendarEventCards day={day.date.format('YYYY-MM-DD')} />
             </div>
           ))}
           {hours.map((hour) => (
@@ -1103,8 +1128,9 @@ export const MonthView = () => {
           {calendarDays.map((date, index) => (
             <div
               key={index}
-              className="text-center items-center justify-center flex mobile:min-w-0"
+              className="text-center items-center justify-center flex flex-col mobile:min-w-0"
             >
+              <CalendarEventCards day={newDayjs(date.day).format('YYYY-MM-DD')} />
               <CalendarColumn
                 getDate={newDayjs(date.day).endOf('day')}
                 randomHour={true}
@@ -1201,6 +1227,7 @@ export const Calendar = () => {
   const { display } = useCalendar();
   return (
     <>
+      <CampaignPanel />
       {display === 'list' ? (
         <ListView />
       ) : display === 'day' ? (

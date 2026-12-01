@@ -101,6 +101,15 @@ export class CreatePostDto {
   type: 'draft' | 'schedule' | 'now' | 'update';
 
   @IsOptional()
+  @IsIn(['fixed', 'evergreen'])
+  schedulingFlexibility?: 'fixed' | 'evergreen';
+
+  // undefined preserves the existing campaign; null explicitly detaches it.
+  @IsOptional()
+  @IsString()
+  campaignId?: string | null;
+
+  @IsOptional()
   @IsString()
   order?: string;
 

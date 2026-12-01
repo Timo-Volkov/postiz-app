@@ -31,7 +31,22 @@ extend(weekOfYear);
 
 export type ListStateFilter = 'all' | 'scheduled' | 'draft' | 'published';
 
+export type CalendarCampaign = {
+  id: string; name: string; color: string; description: string; instructions: string;
+  startAt: string | null; endAt: string | null; status: 'planned' | 'active' | 'done';
+  links: { label: string; url: string }[]; sequence: { offsetDays: number; label: string }[];
+};
+export type CalendarEvent = {
+  id: string; campaignId: string | null; title: string; startAt: string; endAt: string | null;
+  location: string; onlineUrl: string | null; registrationUrl: string | null; replayUrl: string | null;
+};
+
 export const CalendarContext = createContext({
+  campaigns: [] as CalendarCampaign[],
+  campaignEvents: [] as CalendarEvent[],
+  campaignId: '',
+  setCampaignId: (_id: string) => {},
+  reloadCampaigns: () => {},
   startDate: newDayjs().startOf('isoWeek').format('YYYY-MM-DD'),
   endDate: newDayjs().endOf('isoWeek').format('YYYY-MM-DD'),
   customer: null as string | null,
@@ -186,6 +201,8 @@ export const CalendarWeekProvider: FC<{
 
   // List view state
   const [listPage, setListPage] = useState(0);
+  const [campaignId, setCampaignIdRaw] = useState('');
+  const setCampaignId = useCallback((id: string) => { setCampaignIdRaw(id); setListPage(0); }, []);
   const [listState, setListStateRaw] = useState<ListStateFilter>('all');
   const setListState = useCallback((next: ListStateFilter) => {
     setListStateRaw(next);
@@ -227,8 +244,9 @@ export const CalendarWeekProvider: FC<{
       startDate: filters.startDate,
       endDate: filters.endDate,
       customer: filters?.customer?.toString() || '',
+      ...(campaignId ? { campaignId } : {}),
     }).toString();
-  }, [filters]);
+  }, [filters, campaignId]);
 
   // Calendar view data fetcher
   const loadData = useCallback(async () => {
@@ -237,11 +255,12 @@ export const CalendarWeekProvider: FC<{
       customer: filters?.customer?.toString() || '',
       startDate: newDayjs(filters.startDate).startOf('day').utc().format(),
       endDate: newDayjs(filters.endDate).endOf('day').utc().format(),
+      ...(campaignId ? { campaignId } : {}),
     }).toString();
 
     const data = await (await fetch(`/posts?${modifiedParams}`)).json();
     return expandPosts(data);
-  }, [filters, params]);
+  }, [filters, params, campaignId, fetch]);
 
   // List view data fetcher
   const listParams = useMemo(() => {
@@ -250,9 +269,10 @@ export const CalendarWeekProvider: FC<{
       limit: '100',
       customer: filters?.customer?.toString() || '',
       state: listState,
+      ...(campaignId ? { campaignId } : {}),
       ...(selectedChannels ? { integrations: selectedChannels.join(',') } : {}),
     }).toString();
-  }, [listPage, filters.customer, listState, selectedChannels]);
+  }, [listPage, filters.customer, listState, selectedChannels, campaignId]);
 
   const loadListData = useCallback(async () => {
     const response = await fetch(`/posts/list?${listParams}`);
@@ -290,6 +310,19 @@ export const CalendarWeekProvider: FC<{
       revalidateOnFocus: false,
     }
   );
+
+  const getCampaignData = async (url: string) => {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('Could not load campaigns or events');
+    return response.json();
+  };
+  const { data: campaignData, mutate: mutateCampaigns } = useSWR<CalendarCampaign[]>('/posts/campaigns', getCampaignData);
+  const eventParams = new URLSearchParams({
+    start: newDayjs(filters.startDate).startOf('day').toISOString(),
+    end: newDayjs(filters.endDate).endOf('day').toISOString(),
+  }).toString();
+  const { data: eventData, mutate: mutateEvents } = useSWR<CalendarEvent[]>('/posts/events?' + eventParams, getCampaignData);
+  const reloadCampaigns = useCallback(() => { void mutateCampaigns(); void mutateEvents(); }, [mutateCampaigns, mutateEvents]);
 
   const defaultSign = useCallback(async () => {
     return await (await fetch('/signatures/default')).json();
@@ -408,6 +441,9 @@ export const CalendarWeekProvider: FC<{
     <CalendarContext.Provider
       value={{
         trendings,
+        campaigns: campaignData || [],
+        campaignEvents: (eventData || []).filter(e => !campaignId || e.campaignId === campaignId),
+        campaignId, setCampaignId, reloadCampaigns,
         reloadCalendarView,
         ...filters,
         posts: calendarIsLoading ? [] : filterByChannels(internalData),

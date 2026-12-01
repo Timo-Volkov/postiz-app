@@ -1,3 +1,5 @@
+import { EvergreenStore } from './evergreen.store';
+import { CampaignStore } from './campaign.store';
 import { PrismaRepository, PrismaTransaction } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { ConflictException, Injectable } from '@nestjs/common';
 import { Post as PostBody } from '@gitroom/nestjs-libraries/dtos/posts/create.post.dto';
@@ -26,7 +28,7 @@ dayjs.extend(utc);
 @Injectable()
 export class PostsRepository {
   constructor(
-    private _post: PrismaRepository<'post'>,
+    private _post: PrismaRepository<'post' | 'campaign' | 'campaignEvent' | 'campaignMembership' | 'integration' | '$transaction'>,
     private _popularPosts: PrismaRepository<'popularPosts'>,
     private _comments: PrismaRepository<'comments'>,
     private _tags: PrismaRepository<'tags'>,
@@ -34,6 +36,9 @@ export class PostsRepository {
     private _errors: PrismaRepository<'errors'>,
     private _transaction: PrismaTransaction
   ) {}
+
+  get evergreen() { return new EvergreenStore(this._post.model); }
+  get campaigns() { return new CampaignStore(this._post.model); }
 
   searchForMissingThreeHoursPosts() {
     return this._post.model.post.findMany({
@@ -163,6 +168,7 @@ export class PostsRepository {
     const list = await this._post.model.post.findMany({
       where: {
         organizationId: orgId,
+        ...(query.campaignId ? { campaignMembership: { campaignId: query.campaignId, campaign: { organizationId: orgId } } } : {}),
         ...(query.dateField === 'createdAt'
           ? { createdAt: { gte: startDate, lt: endDate } }
           : {
@@ -181,6 +187,8 @@ export class PostsRepository {
       },
       select: {
         id: true,
+        campaignMembership: { select: { campaignId: true } },
+        evergreen: true,
         content: !analytics,
         publishDate: true,
         createdAt: true,
@@ -207,7 +215,7 @@ export class PostsRepository {
       },
     });
 
-    const rows = analytics ? list : list.map((post) => ({ ...post, error: this.curatedError(post.error) }));
+    const rows = list.map(({ campaignMembership, ...post }) => ({ ...post, campaignId: campaignMembership?.campaignId || null, ...(analytics ? {} : { error: this.curatedError(post.error) }) }));
     if (query.dateField === 'createdAt') return rows;
 
     // Expand in one pass. Analytics skips occurrences before the requested range.
@@ -267,6 +275,7 @@ export class PostsRepository {
         },
       ],
       ...stateAndDate,
+      ...(query.campaignId ? { campaignMembership: { campaignId: query.campaignId, campaign: { organizationId: orgId } } } : {}),
       // Published posts were already posted (publishDate in the past), so fetch
       // all of them; everything else stays upcoming. Ordering handles the rest.
       ...(stateFilter === 'published'
@@ -310,6 +319,8 @@ export class PostsRepository {
           intervalInDays: true,
           group: true,
           creationMethod: true,
+          evergreen: true,
+          campaignMembership: { select: { campaignId: true } },
           tags: {
             where: {
               tag: {
@@ -334,7 +345,7 @@ export class PostsRepository {
     ]);
 
     return {
-      posts,
+      posts: posts.map(({ campaignMembership, ...post }) => ({ ...post, campaignId: campaignMembership?.campaignId || null })),
       total,
       page,
       limit,
@@ -402,6 +413,7 @@ export class PostsRepository {
       },
       include: {
         integration: true,
+        campaignMembership: { select: { campaignId: true } },
         tags: {
           where: {
             tag: {
@@ -433,6 +445,7 @@ export class PostsRepository {
       orderBy: {
         createdAt: 'asc',
       },
+      include: { campaignMembership: { select: { campaignId: true } } },
     });
   }
 
@@ -465,6 +478,7 @@ export class PostsRepository {
             }
           : {}),
         childrenPost: true,
+        campaignMembership: { select: { campaignId: true } },
       },
     });
   }
@@ -652,7 +666,11 @@ export class PostsRepository {
     keepGroup = false,
     // Shared by the posts saved together for several channels, so opening one
     // of them in the editor brings the others.
-    batchId?: string
+    batchId?: string,
+    campaignId?: string | null,
+    sequenceKey?: string,
+    evergreen?: boolean,
+    defaultEvergreen = false
   ) {
     const posts: Post[] = [];
     const uuid = uuidv4();
@@ -707,6 +725,7 @@ export class PostsRepository {
               },
             }
           : {}),
+        ...(!posts.length && (evergreen !== undefined || type === 'create') ? { evergreen: evergreen ?? defaultEvergreen } : {}),
         content: value.content,
         delay: value.delay || 0,
         group,
@@ -733,10 +752,22 @@ export class PostsRepository {
         await this._post.model.post.upsert({
           where: {
             id: value.id || uuidv4(),
+            organizationId: orgId,
           },
-          create: { ...updateData('create') },
+          create: {
+            ...updateData('create'),
+            ...(!posts.length && campaignId ? { campaignMembership: {
+              create: { campaign: { connect: { id: campaignId, organizationId: orgId } }, ...(sequenceKey ? { sequenceKey } : {}) },
+            } } : {}),
+          },
           update: {
             ...updateData('update'),
+            ...(!posts.length && campaignId ? { campaignMembership: {
+              upsert: {
+                create: { campaign: { connect: { id: campaignId, organizationId: orgId } }, ...(sequenceKey ? { sequenceKey } : {}) },
+                update: { campaign: { connect: { id: campaignId, organizationId: orgId } } },
+              },
+            } } : {}),
             lastMessage: {
               disconnect: true,
             },
@@ -748,6 +779,7 @@ export class PostsRepository {
       );
 
       if (posts.length === 1) {
+        if (campaignId === null) await this._post.model.campaignMembership.deleteMany({ where: { postId: posts[0].id } });
         await this._tagsPosts.model.tagsPosts.deleteMany({
           where: {
             post: {
@@ -794,6 +826,7 @@ export class PostsRepository {
           await this._post.model.post.findFirst({
             where: {
               group: body.group,
+              organizationId: orgId,
               deletedAt: null,
               parentPostId: null,
             },
@@ -808,6 +841,7 @@ export class PostsRepository {
       await this._post.model.post.updateMany({
         where: {
           group: body.group,
+          organizationId: orgId,
           deletedAt: null,
         },
         data: {
@@ -823,6 +857,7 @@ export class PostsRepository {
       await this._post.model.post.updateMany({
         where: {
           group: body.group,
+          organizationId: orgId,
           deletedAt: null,
           id: {
             notIn: posts.map((p) => p.id),
