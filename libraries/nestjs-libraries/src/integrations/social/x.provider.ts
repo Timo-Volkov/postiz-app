@@ -361,7 +361,8 @@ export class XProvider extends SocialAbstract implements SocialProvider {
         return true;
       }
     } catch (err) {
-      this.throwIfTokenRejected(err);
+      // plugs run hours after the post, when the token has usually expired
+      this.throwIfTokenExpired(err, client);
       throw err;
     }
 
@@ -437,7 +438,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
     const {
       data: { id },
     } = await client.v2.me().catch((err) => {
-      this.throwIfTokenRejected(err);
+      this.throwIfTokenExpired(err, client);
       throw err;
     });
 
@@ -495,7 +496,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
         return true;
       }
     } catch (err) {
-      this.throwIfTokenRejected(err);
+      this.throwIfTokenExpired(err, client);
       throw err;
     }
 
@@ -572,12 +573,25 @@ export class XProvider extends SocialAbstract implements SocialProvider {
       body: new URLSearchParams(params),
     });
 
-    return (await response.json()) as {
+    const tokens = (await response.json()) as {
       access_token: string;
       refresh_token: string;
       expires_in: number;
       scope?: string;
     };
+
+    // Without both tokens the channel would be stored as working and fail
+    // later. The response is left out of the error, it may hold a token.
+    if (!tokens?.access_token || !tokens?.refresh_token) {
+      throw new BadBody(
+        this.identifier,
+        '{}',
+        Buffer.from('{}'),
+        'X did not return the access and refresh tokens, please connect the channel again'
+      );
+    }
+
+    return tokens;
   }
 
   async generateAuthUrl() {
@@ -737,8 +751,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
 
   // twitter-api-v2 throws ApiResponseError, which never passes through
   // this.fetch/handleErrors: a rejected token must still reach the caller as
-  // RefreshToken, so it is refreshed (OAuth 2.0 tokens expire after two
-  // hours) and the call repeated instead of failing as a transient error.
+  // RefreshToken instead of failing as a transient error.
   private throwIfTokenRejected(err: any) {
     const body = JSON.stringify(err?.data || {});
     if (
@@ -746,6 +759,19 @@ export class XProvider extends SocialAbstract implements SocialProvider {
       this.handleErrors(body)?.type === 'refresh-token'
     ) {
       throw new RefreshToken(this.identifier, body, Buffer.from('{}'));
+    }
+  }
+
+  // A plain 401 on an OAuth 2.0 client means its two-hour token expired:
+  // RefreshToken makes the caller refresh it and repeat the call. OAuth 1.0a
+  // tokens don't expire, their errors are classified like before.
+  private throwIfTokenExpired(err: any, client: TwitterApi) {
+    if (err?.code === 401 && client.getActiveTokens().type === 'oauth2') {
+      throw new RefreshToken(
+        this.identifier,
+        JSON.stringify(err?.data || {}),
+        Buffer.from('{}')
+      );
     }
   }
 
@@ -926,6 +952,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
   // so retry them here instead of hard-failing the post. Nothing is published
   // at upload time, so a retried upload can never duplicate a post.
   private async uploadWithRateLimitRetry<T>(
+    client: TwitterApi,
     func: () => Promise<T>,
     totalRetries = 0
   ): Promise<T> {
@@ -934,9 +961,12 @@ export class XProvider extends SocialAbstract implements SocialProvider {
     } catch (err: any) {
       if (totalRetries <= 2 && (err?.code === 429 || err?.rateLimitError)) {
         await timer(5000 * (totalRetries + 1));
-        return this.uploadWithRateLimitRetry(func, totalRetries + 1);
+        return this.uploadWithRateLimitRetry(client, func, totalRetries + 1);
       }
 
+      // the upload is the first call of a media post, often made after the
+      // two-hour OAuth 2.0 token expired
+      this.throwIfTokenExpired(err, client);
       throw err;
     }
   }
@@ -975,11 +1005,11 @@ export class XProvider extends SocialAbstract implements SocialProvider {
         const uploaded = await this.runInConcurrent(
           async () =>
             hasExtension(m.path, 'mp4')
-              ? this.uploadWithRateLimitRetry(() =>
+              ? this.uploadWithRateLimitRetry(client, () =>
                   this.uploadVideoInChunks(client, m.path)
                 )
               : {
-                  mediaId: await this.uploadWithRateLimitRetry(() =>
+                  mediaId: await this.uploadWithRateLimitRetry(client, () =>
                     this.uploadImage(client, m.path, asArticleImage)
                   ),
                   processing: false,
@@ -1941,7 +1971,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
       ];
     } catch (err) {
       // an expired token is refreshed by the caller and the lookup repeated
-      this.throwIfTokenRejected(err);
+      this.throwIfTokenExpired(err, client);
       console.log(err);
     }
     return [];
