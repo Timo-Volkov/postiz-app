@@ -1,7 +1,7 @@
 import { EvergreenStore } from './evergreen.store';
 import { CampaignStore } from './campaign.store';
-import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
-import { Injectable } from '@nestjs/common';
+import { PrismaRepository, PrismaTransaction } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { Post as PostBody } from '@gitroom/nestjs-libraries/dtos/posts/create.post.dto';
 import {
   APPROVED_SUBMIT_FOR_ORDER,
@@ -33,7 +33,8 @@ export class PostsRepository {
     private _comments: PrismaRepository<'comments'>,
     private _tags: PrismaRepository<'tags'>,
     private _tagsPosts: PrismaRepository<'tagsPosts'>,
-    private _errors: PrismaRepository<'errors'>
+    private _errors: PrismaRepository<'errors'>,
+    private _transaction: PrismaTransaction
   ) {}
 
   get evergreen() { return new EvergreenStore(this._post.model); }
@@ -350,6 +351,34 @@ export class PostsRepository {
       limit,
       hasMore: skip + posts.length < total,
     };
+  }
+
+  // Draft-only keys must never fall back to the unconditional group delete.
+  async deleteDraft(orgId: string, id: string, expectedUpdatedAt: string) {
+    const conflict = () => new ConflictException('Draft changed or is no longer deletable');
+    const version = new Date(expectedUpdatedAt);
+    if (!expectedUpdatedAt || !Number.isFinite(version.getTime())) throw conflict();
+    return this._transaction.model.$transaction(async (tx) => {
+      const root = await tx.post.findFirst({
+        where: { id, organizationId: orgId, parentPostId: null, deletedAt: null,
+          state: 'DRAFT', updatedAt: version, releaseId: null, releaseURL: null },
+      });
+      if (!root) throw conflict();
+      const rows = await tx.post.findMany({
+        where: { organizationId: orgId, group: root.group, deletedAt: null },
+      });
+      if (!rows.length || rows.some(row => row.state !== 'DRAFT' ||
+        row.integrationId !== root.integrationId || row.releaseId !== null ||
+        row.releaseURL !== null || (row.id !== id && !row.parentPostId))) throw conflict();
+      const result = await tx.post.updateMany({
+        where: { organizationId: orgId, group: root.group, deletedAt: null,
+          state: 'DRAFT', integrationId: root.integrationId, releaseId: null, releaseURL: null,
+          OR: rows.map(row => ({ id: row.id, updatedAt: row.updatedAt })) },
+        data: { deletedAt: new Date() },
+      });
+      if (result.count !== rows.length) throw conflict();
+      return { id };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async deletePost(orgId: string, group: string) {
