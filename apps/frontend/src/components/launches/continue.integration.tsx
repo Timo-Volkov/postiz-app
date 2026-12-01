@@ -88,9 +88,11 @@ export const ContinueIntegration: FC<{
       };
     }
     if (provider === 'x') {
+      // OAuth 1.0a redirects back with oauth_token / oauth_verifier, OAuth 2.0
+      // with state / code
       return {
-        state: searchParams.oauth_token || '',
-        code: searchParams.oauth_verifier || '',
+        state: searchParams.oauth_token || searchParams.state || '',
+        code: searchParams.oauth_verifier || searchParams.code || '',
         refresh: searchParams.refresh || '',
       };
     }
