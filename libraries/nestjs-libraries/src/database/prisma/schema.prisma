@@ -1887,8 +1887,9 @@ model CampaignEvent {
 }
 
 model CampaignMembership {
-  postId     String   @id
-  campaignId String
+  postId      String   @id
+  campaignId  String
+  sequenceKey String?  @unique
   post       Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
   campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
 
