@@ -634,7 +634,8 @@ export class PostsRepository {
     // Shared by the posts saved together for several channels, so opening one
     // of them in the editor brings the others.
     batchId?: string,
-    campaignId?: string | null
+    campaignId?: string | null,
+    sequenceKey?: string
   ) {
     const posts: Post[] = [];
     const uuid = uuidv4();
@@ -720,14 +721,14 @@ export class PostsRepository {
           create: {
             ...updateData('create'),
             ...(!posts.length && campaignId ? { campaignMembership: {
-              create: { campaign: { connect: { id: campaignId, organizationId: orgId } } },
+              create: { campaign: { connect: { id: campaignId, organizationId: orgId } }, ...(sequenceKey ? { sequenceKey } : {}) },
             } } : {}),
           },
           update: {
             ...updateData('update'),
             ...(!posts.length && campaignId ? { campaignMembership: {
               upsert: {
-                create: { campaign: { connect: { id: campaignId, organizationId: orgId } } },
+                create: { campaign: { connect: { id: campaignId, organizationId: orgId } }, ...(sequenceKey ? { sequenceKey } : {}) },
                 update: { campaign: { connect: { id: campaignId, organizationId: orgId } } },
               },
             } } : {}),
