@@ -1,3 +1,4 @@
+import { EvergreenStore } from './evergreen.store';
 import { CampaignStore } from './campaign.store';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { Injectable } from '@nestjs/common';
@@ -27,7 +28,7 @@ dayjs.extend(utc);
 @Injectable()
 export class PostsRepository {
   constructor(
-    private _post: PrismaRepository<'post' | 'campaign' | 'campaignEvent' | 'campaignMembership' | '$transaction'>,
+    private _post: PrismaRepository<'post' | 'campaign' | 'campaignEvent' | 'campaignMembership' | 'integration' | '$transaction'>,
     private _popularPosts: PrismaRepository<'popularPosts'>,
     private _comments: PrismaRepository<'comments'>,
     private _tags: PrismaRepository<'tags'>,
@@ -35,6 +36,7 @@ export class PostsRepository {
     private _errors: PrismaRepository<'errors'>
   ) {}
 
+  get evergreen() { return new EvergreenStore(this._post.model); }
   get campaigns() { return new CampaignStore(this._post.model); }
 
   searchForMissingThreeHoursPosts() {
@@ -185,6 +187,7 @@ export class PostsRepository {
       select: {
         id: true,
         campaignMembership: { select: { campaignId: true } },
+        evergreen: true,
         content: !analytics,
         publishDate: true,
         createdAt: true,
@@ -315,6 +318,7 @@ export class PostsRepository {
           intervalInDays: true,
           group: true,
           creationMethod: true,
+          evergreen: true,
           campaignMembership: { select: { campaignId: true } },
           tags: {
             where: {
@@ -635,7 +639,8 @@ export class PostsRepository {
     // of them in the editor brings the others.
     batchId?: string,
     campaignId?: string | null,
-    sequenceKey?: string
+    sequenceKey?: string,
+    evergreen?: boolean
   ) {
     const posts: Post[] = [];
     const uuid = uuidv4();
@@ -690,6 +695,7 @@ export class PostsRepository {
               },
             }
           : {}),
+        ...(!posts.length && evergreen !== undefined ? { evergreen } : {}),
         content: value.content,
         delay: value.delay || 0,
         group,
