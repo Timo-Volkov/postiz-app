@@ -10,7 +10,7 @@ const range = (v: { startAt?: string | null; endAt?: string | null }) =>
 export const sequenceSchema = z.array(z.object({
   offsetDays: z.number().int().min(-365).max(365),
   label: text(200).min(1),
-}).strict()).max(30);
+}).strict()).max(30).refine(v => new Set(v.map(e => JSON.stringify([e.offsetDays, e.label]))).size === v.length, 'Duplicate sequence entry');
 export const campaignSchema = z.object({
   name: text(200).min(1),
   color: z.string().regex(/^#[0-9a-f]{6}$/i).default('#808080'),
@@ -38,6 +38,10 @@ export const eventSchema = z.object({
 export const membershipSchema = z.object({
   campaignId: id.nullable(),
   postIds: z.array(id).min(1).max(100).refine(v => new Set(v).size === v.length),
+}).strict();
+export const sequenceGenerateSchema = z.object({
+  integrationIds: z.array(id).min(1).max(100).refine(v => new Set(v).size === v.length),
+  expectedStartAt: date,
 }).strict();
 export const eventRangeSchema = z.object({ start: date, end: date }).strict()
   .refine(v => Date.parse(v.end) >= Date.parse(v.start), 'Invalid date range');
