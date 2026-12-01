@@ -1,3 +1,4 @@
+import { calendarBulkSchema } from '@gitroom/nestjs-libraries/database/prisma/posts/calendar.bulk.schema';
 import {
   BadRequestException,
   Body,
