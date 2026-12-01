@@ -907,12 +907,13 @@ export class PostsService {
     taskQueue: string,
     postId: string,
     orgId: string,
-    state: State
+    state: State,
+    strict = false
   ) {
+    const rawClient = this._temporalService.client.getRawClient();
+    if (strict && !rawClient) throw new Error('Workflow client unavailable');
     try {
-      const workflows = this._temporalService.client
-        .getRawClient()
-        ?.workflow.list({
+      const workflows = rawClient?.workflow.list({
           query: `postId="${postId}" AND ExecutionStatus="Running"`,
         });
 
@@ -927,18 +928,16 @@ export class PostsService {
           ) {
             await workflow.terminate();
           }
-        } catch (err) {}
+        } catch (err) { if (strict) throw err; }
       }
-    } catch (err) {}
+    } catch (err) { if (strict) throw err; }
 
     if (state === 'DRAFT') {
       return;
     }
 
     try {
-      await this._temporalService.client
-        .getRawClient()
-        ?.workflow.start('postWorkflowV112', {
+      await rawClient?.workflow.start('postWorkflowV112', {
           workflowId: `post_${postId}`,
           taskQueue: 'main',
           workflowIdConflictPolicy: 'TERMINATE_EXISTING',
@@ -960,7 +959,7 @@ export class PostsService {
             },
           ]),
         });
-    } catch (err) {}
+    } catch (err) { if (strict) throw err; }
   }
 
   /**
@@ -1475,7 +1474,7 @@ export class PostsService {
         }
         await this._postRepository.updateCalendarPost(orgId, post, patch);
         if (workflowState) {
-          await this.startWorkflow(post.integration.providerIdentifier.split('-')[0].toLowerCase(), post.id, orgId, workflowState);
+          await this.startWorkflow(post.integration.providerIdentifier.split('-')[0].toLowerCase(), post.id, orgId, workflowState, true);
         }
         changed.push(item.id);
       } catch {
