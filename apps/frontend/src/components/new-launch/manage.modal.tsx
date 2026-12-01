@@ -21,6 +21,7 @@ import {
 } from '@gitroom/frontend/components/new-launch/providers/show.all.providers';
 import { useGlobalPlugDefinitions } from '@gitroom/frontend/components/new-launch/global.plugs.section';
 import { getProviderSettingsMeta } from '@gitroom/frontend/components/new-launch/providers/high.order.provider';
+import { CampaignSelector } from '@gitroom/frontend/components/launches/campaigns.panel';
 import { useExistingData } from '@gitroom/frontend/components/launches/helpers/use.existing.data';
 import { useLaunchStore } from '@gitroom/frontend/components/new-launch/store';
 import {
@@ -92,6 +93,9 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
   const { data: shortlinkPreferenceData } = useShortlinkPreference();
 
   const { addEditSets, mutate, customClose, dummy } = props;
+  const [campaignChoice, setCampaignChoice] = useState<string>();
+  const existingCampaigns = new Set([existingData, ...(existingData.siblings || [])].map(p => p.campaignId || ''));
+  const campaignValue = campaignChoice ?? (existingCampaigns.size > 1 ? '__keep' : existingData.campaignId || '');
 
   const {
     selectedIntegrations,
@@ -725,6 +729,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
         ...(republish ? { republish } : {}),
         ...(repeater ? { inter: repeater } : {}),
         tags,
+        ...(campaignChoice !== undefined && campaignChoice !== '__keep' ? { campaignId: campaignChoice || null } : {}),
         shortLink,
         date: date.utc().format('YYYY-MM-DDTHH:mm:ss'),
         posts,
@@ -813,6 +818,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
       ref,
       repeater,
       tags,
+      campaignChoice,
       date,
       channelDates,
       current,
@@ -1127,6 +1133,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
               />
             )}
 
+            {!dummy && !addEditSets && <CampaignSelector value={campaignValue} onChange={setCampaignChoice} />}
             {!dummy && (
               <RepeatComponent repeat={repeater} onChange={setRepeater} />
             )}
@@ -1285,6 +1292,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
               label={t('add_tag', 'Add Tag')}
               onClick={() => setMobileSheet('tags')}
             />
+            {!dummy && !addEditSets && <CampaignSelector value={campaignValue} onChange={setCampaignChoice} />}
             <BottomSheetRow
               icon={<RepeatIcon size={24} />}
               label={t('repeat_post', 'Repeat Post')}
