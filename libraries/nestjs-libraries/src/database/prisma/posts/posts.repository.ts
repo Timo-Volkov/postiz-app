@@ -271,6 +271,7 @@ export class PostsRepository {
         },
       ],
       ...stateAndDate,
+      ...(query.campaignId ? { campaignMembership: { campaignId: query.campaignId, campaign: { organizationId: orgId } } } : {}),
       // Published posts were already posted (publishDate in the past), so fetch
       // all of them; everything else stays upcoming. Ordering handles the rest.
       ...(stateFilter === 'published'
@@ -314,6 +315,7 @@ export class PostsRepository {
           intervalInDays: true,
           group: true,
           creationMethod: true,
+          campaignMembership: { select: { campaignId: true } },
           tags: {
             where: {
               tag: {
@@ -338,7 +340,7 @@ export class PostsRepository {
     ]);
 
     return {
-      posts,
+      posts: posts.map(({ campaignMembership, ...post }) => ({ ...post, campaignId: campaignMembership?.campaignId || null })),
       total,
       page,
       limit,
@@ -378,6 +380,7 @@ export class PostsRepository {
       },
       include: {
         integration: true,
+        campaignMembership: { select: { campaignId: true } },
         tags: {
           where: {
             tag: {
@@ -409,6 +412,7 @@ export class PostsRepository {
       orderBy: {
         createdAt: 'asc',
       },
+      include: { campaignMembership: { select: { campaignId: true } } },
     });
   }
 
@@ -441,6 +445,7 @@ export class PostsRepository {
             }
           : {}),
         childrenPost: true,
+        campaignMembership: { select: { campaignId: true } },
       },
     });
   }
@@ -628,7 +633,8 @@ export class PostsRepository {
     keepGroup = false,
     // Shared by the posts saved together for several channels, so opening one
     // of them in the editor brings the others.
-    batchId?: string
+    batchId?: string,
+    campaignId?: string | null
   ) {
     const posts: Post[] = [];
     const uuid = uuidv4();
@@ -687,6 +693,16 @@ export class PostsRepository {
         delay: value.delay || 0,
         group,
         batchId: existingBatchId || batchId,
+        ...(!posts.length && campaignId !== undefined ? {
+          campaignMembership: campaignId ? (type === 'create' ? {
+            create: { campaign: { connect: { id: campaignId, organizationId: orgId } } },
+          } : {
+            upsert: {
+              create: { campaign: { connect: { id: campaignId, organizationId: orgId } } },
+              update: { campaign: { connect: { id: campaignId, organizationId: orgId } } },
+            },
+          }) : undefined,
+        } : {}),
         intervalInDays: inter ? +inter : null,
         approvedSubmitForOrder: APPROVED_SUBMIT_FOR_ORDER.NO,
         ...(type === 'create' ? { creationMethod } : {}),
@@ -709,6 +725,7 @@ export class PostsRepository {
         await this._post.model.post.upsert({
           where: {
             id: value.id || uuidv4(),
+            organizationId: orgId,
           },
           create: { ...updateData('create') },
           update: {
@@ -724,6 +741,7 @@ export class PostsRepository {
       );
 
       if (posts.length === 1) {
+        if (campaignId === null) await this._post.model.campaignMembership.deleteMany({ where: { postId: posts[0].id } });
         await this._tagsPosts.model.tagsPosts.deleteMany({
           where: {
             post: {
@@ -770,6 +788,7 @@ export class PostsRepository {
           await this._post.model.post.findFirst({
             where: {
               group: body.group,
+              organizationId: orgId,
               deletedAt: null,
               parentPostId: null,
             },
@@ -784,6 +803,7 @@ export class PostsRepository {
       await this._post.model.post.updateMany({
         where: {
           group: body.group,
+          organizationId: orgId,
           deletedAt: null,
         },
         data: {
@@ -799,6 +819,7 @@ export class PostsRepository {
       await this._post.model.post.updateMany({
         where: {
           group: body.group,
+          organizationId: orgId,
           deletedAt: null,
           id: {
             notIn: posts.map((p) => p.id),
