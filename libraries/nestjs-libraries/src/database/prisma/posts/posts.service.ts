@@ -1168,7 +1168,8 @@ export class PostsService {
         content: removeLinks ? stripLinks(updateContent[i]) : updateContent[i],
       }));
 
-      const evergreen = body.campaignId ? false : body.schedulingFlexibility !== undefined ? body.schedulingFlexibility === 'evergreen' : post.value?.[0]?.id || post.group ? undefined : (await this._integrationService.getIntegrationById(orgId, post.integration.id))?.defaultEvergreen ?? false;
+      const evergreen = body.campaignId ? false : body.schedulingFlexibility === undefined ? undefined : body.schedulingFlexibility === 'evergreen';
+      const defaultEvergreen = (await this._integrationService.getIntegrationById(orgId, post.integration.id))?.defaultEvergreen ?? false;
       const { posts } = await this._postRepository.createOrUpdatePost(
         body.type,
         orgId,
@@ -1183,7 +1184,8 @@ export class PostsService {
         batchId,
         body.campaignId,
         sequenceKey,
-        evergreen
+        evergreen,
+        defaultEvergreen
       );
 
       if (!posts?.length) {
