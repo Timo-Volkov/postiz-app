@@ -1,3 +1,4 @@
+import { queuePreview, queueApply, queueDefaults } from './evergreen.schema';
 import { OrganizationService } from '@gitroom/nestjs-libraries/database/prisma/organizations/organization.service';
 import { calendarBulkSchema } from './calendar.bulk.schema';
 import { parseCampaignInput, sequenceGenerateSchema } from './campaign.schema';
@@ -79,6 +80,7 @@ type PostWithConditionals = Post & {
 
 @Injectable()
 export class PostsService {
+  get evergreen() { return this._postRepository.evergreen; }
   get campaigns() { return this._postRepository.campaigns; }
   private storage = UploadFactory.createStorage();
   constructor(
@@ -1166,6 +1168,7 @@ export class PostsService {
         content: removeLinks ? stripLinks(updateContent[i]) : updateContent[i],
       }));
 
+      const evergreen = body.campaignId ? false : body.schedulingFlexibility !== undefined ? body.schedulingFlexibility === 'evergreen' : post.value?.[0]?.id || post.group ? undefined : (await this._integrationService.getIntegrationById(orgId, post.integration.id))?.defaultEvergreen ?? false;
       const { posts } = await this._postRepository.createOrUpdatePost(
         body.type,
         orgId,
@@ -1179,7 +1182,8 @@ export class PostsService {
         keepGroup,
         batchId,
         body.campaignId,
-        sequenceKey
+        sequenceKey,
+        evergreen
       );
 
       if (!posts?.length) {
@@ -1435,7 +1439,9 @@ export class PostsService {
         }
         let patch: Prisma.PostUpdateInput = {};
         let workflowState: State | undefined;
-        if (action.kind === 'tags') {
+        if (action.kind === 'flexibility') {
+          patch = { evergreen: action.evergreen };
+        } else if (action.kind === 'tags') {
           if (!add.length && !remove.length) { skipped.push(item.id); continue; }
           patch = { tags: {
             ...(remove.length ? { deleteMany: { tagId: { in: remove } } } : {}),
@@ -1493,6 +1499,37 @@ export class PostsService {
     return { changed, skipped, failed };
   }
 
+
+  previewEvergreen(orgId: string, input: unknown) {
+    return this.evergreen.preview(orgId, parseCampaignInput(queuePreview,input).postIds);
+  }
+  setEvergreenDefault(orgId: string, id: string, input: unknown) {
+    return this.evergreen.setDefault(orgId,id,parseCampaignInput(queueDefaults,input).evergreen);
+  }
+  async applyEvergreen(orgId: string, input: unknown) {
+    const body = parseCampaignInput(queueApply,input);
+    for (const id of body.postIds) {
+      const thread = await this.getPostsRecursively(id,true,orgId,true);
+      const root = thread[0];
+      if (!root || root.state !== 'DRAFT' || root.parentPostId) throw new BadRequestException('Select unpublished root drafts');
+      const [validation] = await this.validatePosts(orgId,[{
+        integration:{id:root.integrationId},settings:JSON.parse(root.settings || '{}'),
+        value:thread.map(p=>({content:p.content,image:JSON.parse(p.image || '[]')}))
+      }]);
+      if (!validation?.valid || validation.emptyContent || validation.tooLong || validation.errors !== true) throw new BadRequestException('Invalid draft: '+id);
+    }
+    const changes = await this.evergreen.apply(orgId,body.postIds,body.changes);
+    const workflowFailed: string[] = [];
+    // Database changes are atomic; Temporal is external. Report every failure.
+    for (const c of [...changes].sort((a,b)=>a.kind===b.kind?0:a.kind==='shift'?-1:1)) {
+      try {
+        const channel = await this._integrationService.getIntegrationById(orgId,c.integrationId);
+        if (!channel) throw new Error('Missing channel');
+        await this.startWorkflow(channel.providerIdentifier.split('-')[0].toLowerCase(),c.id,orgId,'QUEUE',true);
+      } catch { workflowFailed.push(c.id); }
+    }
+    return {changes,workflowFailed};
+  }
 
   // Apply the exact, user-reviewed set of IDs. Never select additional posts on
   // the server after a permission wrapper has checked the request.
