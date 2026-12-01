@@ -1,3 +1,4 @@
+import { CampaignStore } from './campaign.store';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { Injectable } from '@nestjs/common';
 import { Post as PostBody } from '@gitroom/nestjs-libraries/dtos/posts/create.post.dto';
@@ -26,13 +27,15 @@ dayjs.extend(utc);
 @Injectable()
 export class PostsRepository {
   constructor(
-    private _post: PrismaRepository<'post'>,
+    private _post: PrismaRepository<'post' | 'campaign' | 'campaignEvent' | 'campaignMembership' | '$transaction'>,
     private _popularPosts: PrismaRepository<'popularPosts'>,
     private _comments: PrismaRepository<'comments'>,
     private _tags: PrismaRepository<'tags'>,
     private _tagsPosts: PrismaRepository<'tagsPosts'>,
     private _errors: PrismaRepository<'errors'>
   ) {}
+
+  get campaigns() { return new CampaignStore(this._post.model); }
 
   searchForMissingThreeHoursPosts() {
     return this._post.model.post.findMany({
@@ -162,6 +165,7 @@ export class PostsRepository {
     const list = await this._post.model.post.findMany({
       where: {
         organizationId: orgId,
+        ...(query.campaignId ? { campaignMembership: { campaignId: query.campaignId, campaign: { organizationId: orgId } } } : {}),
         ...(query.dateField === 'createdAt'
           ? { createdAt: { gte: startDate, lt: endDate } }
           : {
@@ -180,6 +184,7 @@ export class PostsRepository {
       },
       select: {
         id: true,
+        campaignMembership: { select: { campaignId: true } },
         content: !analytics,
         publishDate: true,
         createdAt: true,
@@ -206,7 +211,7 @@ export class PostsRepository {
       },
     });
 
-    const rows = analytics ? list : list.map((post) => ({ ...post, error: this.curatedError(post.error) }));
+    const rows = list.map(({ campaignMembership, ...post }) => ({ ...post, campaignId: campaignMembership?.campaignId || null, ...(analytics ? {} : { error: this.curatedError(post.error) }) }));
     if (query.dateField === 'createdAt') return rows;
 
     // Expand in one pass. Analytics skips occurrences before the requested range.
