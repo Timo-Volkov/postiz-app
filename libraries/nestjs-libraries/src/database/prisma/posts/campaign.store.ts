@@ -83,6 +83,9 @@ export class CampaignStore {
       return { postIds, campaignId };
     });
   }
+  hasSequence(sequenceKey: string) {
+    return this.db.campaignMembership.findUnique({ where: { sequenceKey }, select: { postId: true } });
+  }
   async plan(orgId: string, eventId: string) {
     const event = await this.getEvent(orgId, eventId);
     if (!event.campaignId) throw new BadRequestException('Assign the event to a campaign first');
