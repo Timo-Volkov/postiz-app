@@ -100,6 +100,11 @@ export class CreatePostDto {
   @IsIn(['draft', 'schedule', 'now', 'update'])
   type: 'draft' | 'schedule' | 'now' | 'update';
 
+  // undefined preserves the existing campaign; null explicitly detaches it.
+  @IsOptional()
+  @IsString()
+  campaignId?: string | null;
+
   @IsOptional()
   @IsString()
   order?: string;
