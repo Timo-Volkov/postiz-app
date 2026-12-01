@@ -45,7 +45,11 @@ export const sequenceGenerateSchema = z.object({
 }).strict();
 export const eventRangeSchema = z.object({ start: date, end: date }).strict()
   .refine(v => Date.parse(v.end) >= Date.parse(v.start), 'Invalid date range');
-export function parseCampaignInput<T extends z.ZodTypeAny>(schema: T, input: unknown): z.output<T> {
+// The backend compiles with strictNullChecks off, so Zod infers every field as
+// optional. These schemas have no optional fields, so a parsed value is complete.
+type Complete<T> = T extends (infer U)[] ? Complete<U>[] :
+  T extends object ? { [K in keyof T]-?: Complete<T[K]> } : T;
+export function parseCampaignInput<T extends z.ZodTypeAny>(schema: T, input: unknown): Complete<z.output<T>> {
   const result = schema.safeParse(input);
   if (!result.success) throw new BadRequestException(result.error.issues.map(i => i.message).join('; '));
   return result.data;
