@@ -74,6 +74,7 @@ export function CampaignPanel() {
   const t = useT();
   const { campaigns, campaignEvents, campaignId, setCampaignId, integrations, reloadCampaigns, reloadCalendarView } = useCalendar();
   const [open, setOpen] = useState(false);
+  const [rules,setRules] = useState<{id:string;name:string;providerIdentifier:string;defaultEvergreen:boolean}[]|null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [campaignEdit, setCampaignEdit] = useState<{ id?: string; form: CampaignForm } | null>(null);
   const [eventEdit, setEventEdit] = useState<{ id?: string; form: EventForm } | null>(null);
@@ -164,6 +165,13 @@ export function CampaignPanel() {
     }
     setMessage('Updated: ' + done + ' · Skipped: ' + skipped + ' · Failed: ' + failed);
   });
+  const insertDrafts = () => perform(async () => {
+    const postIds = eligible.filter(p=>p.state==='DRAFT').map(p=>p.id);
+    const plan = await request('/posts/evergreen/preview','POST',{postIds});
+    if (!window.confirm('Schedule '+postIds.length+' campaign drafts and shift '+plan.changes.filter((c:any)=>c.kind==='shift').length+' evergreen posts?\n'+plan.changes.map((c:any)=>c.kind+' '+c.id+': '+dateLabel(c.expectedPublishDate)+' → '+dateLabel(c.date)).join('\n'))) return;
+    const result = await request('/posts/evergreen/apply','POST',{postIds,changes:plan.changes});
+    setMessage(result.workflowFailed?.length ? 'Dates saved; workflow restart failed: '+result.workflowFailed.join(', ') : 'Evergreen queue updated.');
+  });
   const selected = campaigns.find(c => c.id === campaignId);
   const events = detail?.events || campaignEvents;
   const timeline = [
@@ -177,9 +185,13 @@ export function CampaignPanel() {
         <option value="">{t('all_campaigns','All campaigns')}</option>
         {campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
       </select>
+      <button type="button" className={btn} disabled={busy} onClick={()=>void perform(async()=>{setRules(rules?null:await request('/posts/evergreen/rules'));},false)}>Scheduling defaults</button>
       <button type="button" className={btn} onClick={() => setOpen(v => !v)}>{open ? 'Close campaigns' : 'Campaigns & events'}</button>
       <button type="button" className={btn} disabled={busy} onClick={() => { setOpen(true); setEventEdit({ form: emptyEvent(campaignId) }); setCampaignEdit(null); }}>+ Event</button>
     </div>
+    {rules && <div className="flex flex-col gap-2 p-2 max-h-60 overflow-auto">{rules.map(a=><label key={a.id} className="flex gap-2 items-center">{a.name} · {a.providerIdentifier}
+      <select className={field} disabled={busy} value={a.defaultEvergreen?'evergreen':'fixed'} onChange={e=>{const evergreen=e.target.value==='evergreen';void perform(async()=>{await request('/posts/evergreen/rules/'+a.id,'PUT',{evergreen});setRules(old=>old?.map(x=>x.id===a.id?{...x,defaultEvergreen:evergreen}:x)||null);},false);}}>
+      <option value="fixed">Fixed</option><option value="evergreen">Evergreen</option></select></label>)}</div>}
     {open && <div className="max-h-[55vh] overflow-auto flex flex-col gap-3 p-2">
       <div className="flex gap-2 flex-wrap">
         <button type="button" className={btn} disabled={busy} onClick={() => { setCampaignEdit({ form: emptyCampaign() }); setEventEdit(null); }}>+ Campaign</button>
@@ -235,6 +247,7 @@ export function CampaignPanel() {
         <div className="font-semibold">{detail.campaign.name} · {detail.posts.length} posts</div>
         <div className="text-sm">{Object.entries(detail.counts).map(([state,count]) => state + ': ' + count).join(' · ')}</div>
         <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={btn} disabled={busy || !eligible.some(p => p.state === 'DRAFT')} onClick={() => void insertDrafts()}>Insert & shift evergreen</button>
           <button type="button" className={btn} disabled={busy || !eligible.some(p => p.state === 'DRAFT')} onClick={() => void bulk('schedule')}>Bulk schedule</button>
           <button type="button" className={btn} disabled={busy || !eligible.some(p => p.state === 'QUEUE')} onClick={() => void bulk('draft')}>Bulk draft</button>
           <input aria-label="Shift days" type="number" min={-365} max={365} className={field + ' w-24'} value={shiftDays} onChange={e => setShiftDays(Number(e.target.value))} />
