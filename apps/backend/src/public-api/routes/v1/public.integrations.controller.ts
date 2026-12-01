@@ -854,6 +854,9 @@ export class PublicIntegrationsController {
       throw new HttpException({ msg: 'Tool not found' }, 404);
     }
 
+    // one refresh per request: a token refreshed fine and still rejected
+    // would otherwise refresh and call the platform forever
+    let refreshed = false;
     while (true) {
       try {
         // @ts-ignore
@@ -866,7 +869,8 @@ export class PublicIntegrationsController {
 
         return { output: result };
       } catch (err) {
-        if (err instanceof RefreshToken) {
+        if (err instanceof RefreshToken && !refreshed) {
+          refreshed = true;
           const data = await this._refreshIntegrationService.refresh(
             getIntegration
           );

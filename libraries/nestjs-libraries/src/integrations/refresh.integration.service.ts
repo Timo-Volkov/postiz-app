@@ -22,10 +22,22 @@ export class RefreshIntegrationService {
       integration.providerIdentifier
     );
 
-    const refresh = await this.refreshProcess(integration, socialProvider, cause);
+    const result = await this.refreshProcess(
+      integration,
+      socialProvider,
+      cause
+    );
 
-    if (!refresh) {
+    if (!result) {
       return false as const;
+    }
+
+    const { tokens: refresh, fromStore } = result;
+
+    // Tokens read from the stored channel are already there: writing them
+    // back could overwrite newer ones another flow stored meanwhile.
+    if (fromStore) {
+      return refresh;
     }
 
     await this._integrationService.createOrUpdateIntegration(
@@ -80,6 +92,19 @@ export class RefreshIntegrationService {
       });
   }
 
+  // A stored access token is only reused with this much time left: its stored
+  // expiration is computed after the provider answered, a little later than
+  // the real one, and the caller still has to use it.
+  private static readonly STORED_TOKEN_MARGIN = 60_000;
+
+  private isStoredTokenValid(stored: Integration) {
+    return (
+      !!stored.tokenExpiration &&
+      stored.tokenExpiration.getTime() >
+        Date.now() + RefreshIntegrationService.STORED_TOKEN_MARGIN
+    );
+  }
+
   private storedTokens(stored: Integration): AuthTokenDetails {
     return {
       id: stored.internalId,
@@ -101,10 +126,10 @@ export class RefreshIntegrationService {
   // their refresh token. Only for the same channel and login, never for one
   // a reconnect moved or that is flagged, deleted or between steps.
   private async newerStoredChannel(integration: Integration) {
-    const stored = await this._integrationService.getIntegrationById(
-      integration.organizationId,
-      integration.id
-    );
+    // a failed read only skips this shortcut, the refresh runs as before
+    const stored = await this._integrationService
+      .getIntegrationById(integration.organizationId, integration.id)
+      .catch(() => undefined);
 
     if (
       !stored ||
@@ -127,15 +152,14 @@ export class RefreshIntegrationService {
     integration: Integration,
     socialProvider: SocialProvider,
     cause = ''
-  ): Promise<AuthTokenDetails | false> {
+  ): Promise<{ tokens: AuthTokenDetails; fromStore: boolean } | false> {
     const newer = await this.newerStoredChannel(integration);
     if (
       newer &&
       newer.token !== integration.token &&
-      newer.tokenExpiration &&
-      newer.tokenExpiration.getTime() > Date.now()
+      this.isStoredTokenValid(newer)
     ) {
-      return this.storedTokens(newer);
+      return { tokens: this.storedTokens(newer), fromStore: true };
     }
 
     // the tokens this refresh starts from
@@ -173,10 +197,9 @@ export class RefreshIntegrationService {
           stored.refreshToken &&
           stored.refreshToken !== current.refreshToken &&
           stored.token !== current.token &&
-          stored.tokenExpiration &&
-          stored.tokenExpiration.getTime() > Date.now()
+          this.isStoredTokenValid(stored)
         ) {
-          return this.storedTokens(stored);
+          return { tokens: this.storedTokens(stored), fromStore: true };
         }
         if (attempt < 2) {
           await timer(1000 * (attempt + 1));
@@ -218,7 +241,7 @@ export class RefreshIntegrationService {
       !socialProvider.reConnect ||
       integration.rootInternalId === integration.internalId
     ) {
-      return refresh;
+      return { tokens: refresh, fromStore: false };
     }
 
     let reConnect;
@@ -237,8 +260,11 @@ export class RefreshIntegrationService {
     }
 
     return {
-      ...refresh,
-      ...reConnect,
+      tokens: {
+        ...refresh,
+        ...reConnect,
+      },
+      fromStore: false,
     };
   }
 }
