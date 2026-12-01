@@ -2,8 +2,10 @@ import { OrganizationService } from '@gitroom/nestjs-libraries/database/prisma/o
 import { engagementSettings } from './mcp.engagement.settings';
 import { canMoveCutPost } from './calendar.cut.guard';
 import type { z } from 'zod';
+import type { CalendarBulkRequest } from './calendar.bulk.schema';
+import { addCalendarReposts, editCalendarPlugs } from './calendar.bulk.settings';
 import type { reschedulePostsSchema } from './reschedule.posts.schema';
-import { planInternalPlugs, validateTextEngagements } from './internal.plug.plan';
+import { planInternalPlugs, validateTextEngagements, isAvailableEngagementAccount } from './internal.plug.plan';
 import { planGlobalPlugs, readGlobalPlugIds } from '@gitroom/helpers/utils/global.plug.selection';
 import {
   BadRequestException,
@@ -21,6 +23,7 @@ import {
   Media,
   From,
   CreationMethod,
+  Prisma,
   State,
 } from '@prisma/client';
 import { GetPostsDto } from '@gitroom/nestjs-libraries/dtos/posts/get.posts.dto';
@@ -1383,6 +1386,103 @@ export class PostsService {
     } catch (err) {}
 
     return { id, state };
+  }
+
+
+  // Apply a narrow patch to existing root posts; never recreate a post or its thread.
+  async calendarBulk(orgId: string, body: CalendarBulkRequest) {
+    const { action, posts } = body;
+    if (action.kind === 'reschedule') {
+      if (posts.some((p) => !p.date)) throw new BadRequestException('Missing destination date');
+      return this.reschedulePosts(orgId, posts.map((p) => ({
+        id: p.id, date: p.date!, expectedPublishDate: p.expectedPublishDate,
+      })));
+    }
+    const add = action.kind === 'tags' || action.kind === 'plugs' ? action.add : [];
+    const remove = action.kind === 'tags' || action.kind === 'plugs' ? action.remove : [];
+    if (add.some((id) => remove.includes(id))) throw new BadRequestException('Conflicting changes');
+    if (action.kind === 'tags') {
+      const tags = await this.getTags(orgId);
+      const known = new Set(tags.map((tag) => tag.id));
+      if ([...add, ...remove].some((id) => !known.has(id))) throw new BadRequestException('Unknown tag');
+    }
+    const accounts = action.kind === 'reposts'
+      ? await this._integrationService.getIntegrationsList(orgId) : [];
+    if (action.kind === 'reposts' && action.targets.some((id) =>
+      !accounts.some((a) => a.id === id && !a.disabled && !a.inBetweenSteps && ['x', 'nostr'].includes(a.providerIdentifier)))) {
+      throw new BadRequestException('Unknown or unavailable repost account');
+    }
+    const defaultDelay = action.kind === 'reposts'
+      ? (await this._organizationService.getDefaultDelay(orgId)).defaultDelay : 0;
+    const plugCache = new Map<string, Awaited<ReturnType<IntegrationService['getPlugsByIntegrationId']>>>();
+    const changed: string[] = [];
+    const skipped: string[] = [];
+    const failed: string[] = [];
+    for (const item of posts) {
+      try {
+        const post = await this._postRepository.getPostById(item.id, orgId);
+        if (!canMoveCutPost(post, item.expectedPublishDate, new Date(Date.now() + 60000).toISOString(), 'schedule', false)
+          || !post || post.releaseId || post.releaseURL) {
+          failed.push(item.id); continue;
+        }
+        let patch: Prisma.PostUpdateInput = {};
+        let workflowState: State | undefined;
+        if (action.kind === 'tags') {
+          if (!add.length && !remove.length) { skipped.push(item.id); continue; }
+          patch = { tags: {
+            ...(remove.length ? { deleteMany: { tagId: { in: remove } } } : {}),
+            ...(add.length ? { createMany: { data: add.map((tagId) => ({ tagId })), skipDuplicates: true } } : {}),
+          } };
+        } else if (action.kind === 'reposts' || action.kind === 'plugs') {
+          const settings = JSON.parse(post.settings || '{}');
+          if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('Invalid settings');
+          if (action.kind === 'reposts') {
+            const provider = post.integration.providerIdentifier;
+            const targets = accounts.filter((a) => action.targets.includes(a.id) && isAvailableEngagementAccount(post.integration, a)).map((a) => a.id);
+            if (!['x', 'nostr'].includes(provider) || !targets.length) { skipped.push(item.id); continue; }
+            const next = addCalendarReposts(settings, provider, targets, defaultDelay);
+            if (!next) { skipped.push(item.id); continue; }
+            const error = await validateTextEngagements(post.integration, next, (id) => this._integrationService.getIntegrationById(orgId, id));
+            if (error) throw new Error(error);
+            patch = { settings: JSON.stringify(next) };
+          } else {
+            if (!plugCache.has(post.integrationId)) {
+              plugCache.set(post.integrationId, await this._integrationService.getPlugsByIntegrationId(orgId, post.integrationId));
+            }
+            const definitions = this._integrationManager.getAllPlugs().find((p) => p.identifier === post.integration.providerIdentifier)?.plugs || [];
+            const allowed = new Set(plugCache.get(post.integrationId)!.filter((p) => p.activated && definitions.some((d) => d.methodName === p.plugFunction)).map((p) => p.id));
+            const existing = readGlobalPlugIds(settings);
+            const ownAdd = add.filter((id) => allowed.has(id));
+            const ownRemove = remove.filter((id) => existing.has(id));
+            if (!ownAdd.length && !ownRemove.length) { skipped.push(item.id); continue; }
+            patch = { settings: JSON.stringify(editCalendarPlugs(settings, ownAdd, ownRemove)) };
+          }
+        } else {
+          workflowState = action.kind === 'draft' ? 'DRAFT' : 'QUEUE';
+          if (action.kind !== 'send' && post.state === workflowState) { skipped.push(item.id); continue; }
+          if (workflowState === 'QUEUE') {
+            if (post.integration.disabled || post.integration.deletedAt || post.integration.inBetweenSteps) throw new Error('Unavailable account');
+            const thread = await this.getPostsRecursively(post.id, true, orgId, true);
+            if (!thread.length) throw new Error('Missing post');
+            const [validation] = await this.validatePosts(orgId, [{
+              integration: { id: post.integrationId },
+              settings: JSON.parse(post.settings || '{}'),
+              value: thread.map((p) => ({ content: p.content, image: JSON.parse(p.image || '[]') })),
+            }]);
+            if (!validation.valid || validation.emptyContent || validation.tooLong || validation.errors !== true) throw new Error('Invalid post');
+          }
+          patch = { state: workflowState, ...(action.kind === 'send' ? { publishDate: new Date() } : {}) };
+        }
+        await this._postRepository.updateCalendarPost(orgId, post, patch);
+        if (workflowState) {
+          await this.startWorkflow(post.integration.providerIdentifier.split('-')[0].toLowerCase(), post.id, orgId, workflowState);
+        }
+        changed.push(item.id);
+      } catch {
+        failed.push(item.id);
+      }
+    }
+    return { changed, skipped, failed };
   }
 
   // No clipboard state or new posts: use the same guarded date change as the calendar.
