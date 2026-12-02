@@ -1163,6 +1163,9 @@ export class PostsService {
       post.value = (post.value || []).map((p, i) => ({
         ...p,
         content: removeLinks ? stripLinks(updateContent[i]) : updateContent[i],
+        ...(provider?.threadReplyDelay !== undefined && Number(p.delay) < 0
+          ? { delay: provider.threadReplyDelay }
+          : {}),
       }));
 
       const { posts } = await this._postRepository.createOrUpdatePost(

@@ -213,6 +213,8 @@ export interface SocialProvider
   extensionCookies?: { name: string; domain: string }[];
   editor: 'none' | 'normal' | 'markdown' | 'html';
   inlineImages?: (settings?: any) => boolean;
+  // Delay (minutes) for thread replies saved with a random delay; unset keeps the workspace default.
+  threadReplyDelay?: number;
   customFields?: () => Promise<
     {
       key: string;
