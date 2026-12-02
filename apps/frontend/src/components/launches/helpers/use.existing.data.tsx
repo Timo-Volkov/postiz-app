@@ -2,7 +2,6 @@ import { createContext, FC, ReactNode, useContext } from 'react';
 import { Post } from '@prisma/client';
 const ExistingDataContext = createContext({
   integration: '',
-  campaignId: undefined as string | null | undefined,
   group: undefined as undefined | string,
   posts: [] as Post[],
   settings: {} as any,
@@ -11,7 +10,6 @@ const ExistingDataContext = createContext({
     | undefined
     | {
         integration: string;
-        campaignId?: string | null;
         group: string;
         posts: Post[];
         settings: any;

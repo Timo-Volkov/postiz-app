@@ -17,10 +17,6 @@ export class GetPostsDto {
   customer: string;
 
   @IsOptional()
-  @IsString()
-  campaignId?: string;
-
-  @IsOptional()
   @IsIn(['createdAt', 'publishDate'])
   dateField?: 'createdAt' | 'publishDate';
 

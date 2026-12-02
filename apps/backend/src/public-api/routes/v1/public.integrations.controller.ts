@@ -1,4 +1,3 @@
-import { calendarBulkSchema } from '@gitroom/nestjs-libraries/database/prisma/posts/calendar.bulk.schema';
 import {
   BadRequestException,
   Body,
@@ -80,95 +79,6 @@ export class PublicIntegrationsController {
     private _clippingService: ClippingService,
     private _subscriptionService: SubscriptionService
   ) {}
-
-
-  @Get('/evergreen/rules')
-  evergreenRules(@GetOrgFromRequest() org: Organization) { return this._postsService.evergreen.rules(org.id); }
-  @Put('/evergreen/rules/:id')
-  evergreenDefault(@GetOrgFromRequest() org: Organization,@Param('id') id:string,@Body() body:unknown) { return this._postsService.setEvergreenDefault(org.id,id,body); }
-  @Post('/evergreen/preview')
-  evergreenPreview(@GetOrgFromRequest() org: Organization,@Body() body:unknown) { return this._postsService.previewEvergreen(org.id,body); }
-  @Post('/evergreen/apply')
-  @CheckPolicies([AuthorizationActions.Create, Sections.POSTS_PER_MONTH])
-  evergreenApply(@GetOrgFromRequest() org: Organization,@Body() body:unknown) { return this._postsService.applyEvergreen(org.id,body); }
-  @Put('/evergreen/flexibility')
-  evergreenFlexibility(@GetOrgFromRequest() org: Organization,@Body() body:unknown) {
-    const parsed=calendarBulkSchema.safeParse(body);
-    if (!parsed.success || parsed.data.action.kind !== 'flexibility') throw new BadRequestException('Invalid flexibility request');
-    return this._postsService.calendarBulk(org.id,parsed.data);
-  }
-
-  @Get('/campaigns')
-  listCampaigns(@GetOrgFromRequest() org: Organization) {
-    return this._postsService.campaigns.list(org.id);
-  }
-
-  @Get('/campaigns/:id')
-  getCampaign(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
-    return this._postsService.campaigns.detail(org.id, id);
-  }
-
-  @Post('/campaigns')
-  createCampaign(@GetOrgFromRequest() org: Organization, @Body() body: unknown) {
-    return this._postsService.campaigns.save(org.id, body);
-  }
-
-  @Put('/campaigns/:id')
-  updateCampaign(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: unknown) {
-    return this._postsService.campaigns.save(org.id, body, id);
-  }
-
-  @Delete('/campaigns/:id')
-  deleteCampaign(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
-    return this._postsService.campaigns.remove(org.id, id);
-  }
-
-  @Put('/campaign-memberships')
-  assignCampaign(@GetOrgFromRequest() org: Organization, @Body() body: unknown) {
-    return this._postsService.campaigns.assign(org.id, body);
-  }
-
-  @Get('/events')
-  listCampaignEvents(@GetOrgFromRequest() org: Organization, @Query('start') start: string, @Query('end') end: string) {
-    return this._postsService.campaigns.events(org.id, { start, end });
-  }
-
-  @Post('/events')
-  createCampaignEvent(@GetOrgFromRequest() org: Organization, @Body() body: unknown) {
-    return this._postsService.campaigns.saveEvent(org.id, body);
-  }
-
-  @Put('/events/:id')
-  updateCampaignEvent(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: unknown) {
-    return this._postsService.campaigns.saveEvent(org.id, body, id);
-  }
-
-  @Delete('/events/:id')
-  deleteCampaignEvent(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
-    return this._postsService.campaigns.removeEvent(org.id, id);
-  }
-
-
-  @Post('/campaigns/:id/bulk')
-  campaignBulk(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: unknown) {
-    return this._postsService.campaignBulk(org.id, id, body);
-  }
-
-  @Get('/campaigns/:id/analytics')
-  campaignAnalytics(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Query('days') days: string) {
-    return this._postsService.campaignAnalytics(org.id, id, Number(days || 30));
-  }
-
-  @Post('/events/:id/sequence')
-  @CheckPolicies([AuthorizationActions.Create, Sections.POSTS_PER_MONTH])
-  generateCampaignSequence(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: unknown) {
-    return this._postsService.generateCampaignSequence(org.id, id, body, 'API');
-  }
-
-  @Get('/events/:id/sequence')
-  planCampaignEvent(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
-    return this._postsService.campaigns.plan(org.id, id);
-  }
 
   @Post('/upload')
   @UseInterceptors(FileInterceptor('file', streamUploadOptions()))
