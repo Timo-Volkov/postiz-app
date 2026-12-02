@@ -94,8 +94,9 @@ export class RefreshIntegrationService {
 
   // A stored access token is only reused with this much time left: its stored
   // expiration is computed after the provider answered, a little later than
-  // the real one, and the caller still has to use it.
-  private static readonly STORED_TOKEN_MARGIN = 60_000;
+  // the real one, and the caller still has to use it (a post can upload a
+  // long video first). At most one extra refresh per token lifetime.
+  private static readonly STORED_TOKEN_MARGIN = 5 * 60_000;
 
   private isStoredTokenValid(stored: Integration) {
     return (
