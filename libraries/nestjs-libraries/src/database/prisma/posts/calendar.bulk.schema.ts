@@ -11,7 +11,6 @@ export const calendarBulkSchema = z.object({
     z.object({ kind: z.literal('reschedule') }).strict(),
     z.object({ kind: z.literal('send') }).strict(),
     z.object({ kind: z.literal('draft') }).strict(),
-    z.object({ kind: z.literal('flexibility'), evergreen: z.boolean() }).strict(),
     z.object({ kind: z.literal('schedule') }).strict(),
     z.object({ kind: z.literal('tags'), add: ids, remove: ids }).strict(),
     z.object({ kind: z.literal('reposts'), targets: ids.refine((values) => values.length > 0, 'Choose at least one account') }).strict(),
