@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { z } from 'zod';
+import { makeRepostTarget } from '@gitroom/helpers/utils/repost.mode';
 import { toDelayUnit } from '@gitroom/helpers/utils/scheduled.delay';
 
 export const delayMinutesSchema = z.number().int().refine(
@@ -8,6 +9,7 @@ export const delayMinutesSchema = z.number().int().refine(
 );
 const target = z.object({ id: z.string().min(1) }).strict();
 const textTarget = target.extend({ text: z.string().trim().min(1) });
+const quoteTarget = target.extend({ text: z.string().trim().describe('Empty text creates a native repost; nonempty text creates a quoted repost.') });
 // id is optional for the type checker only (strictNullChecks is off); the schema requires it.
 const uniqueTargets = <T extends { id?: string }>(targets: T[]) =>
   new Set(targets.map((t) => t.id)).size === targets.length;
@@ -16,7 +18,7 @@ export const engagementSchema = z.object({
   repost: z.discriminatedUnion('mode', [
     z.object({ mode: z.literal('off') }).strict(),
     z.object({ mode: z.literal('repost'), targets: z.array(target).min(1).max(100), delayMinutes: delayMinutesSchema.optional() }).strict(),
-    z.object({ mode: z.literal('quote'), targets: z.array(textTarget).min(1).max(100), delayMinutes: delayMinutesSchema.optional() }).strict(),
+    z.object({ mode: z.literal('quote'), targets: z.array(quoteTarget).min(1).max(100), delayMinutes: delayMinutesSchema.optional() }).strict(),
   ]).optional(),
   comments: z.object({ targets: z.array(textTarget).max(100), delayMinutes: delayMinutesSchema.optional() }).strict().optional(),
 }).strict().refine((value) =>
@@ -41,7 +43,7 @@ export function engagementSettings(provider: string, sourceId: string, raw: unkn
     write('repost-post-users', {
       active: repost.mode !== 'off', mode: repost.mode,
       integrations: repost.mode === 'repost' ? repost.targets : [],
-      quoteIntegrations: repost.mode === 'quote' ? repost.targets.map(t => ({ id: t.id, quoteText: t.text })) : [],
+      quoteIntegrations: repost.mode === 'quote' ? repost.targets.map(t => makeRepostTarget(t.id, t.text)) : [],
       ...(repost.mode === 'off' ? {} : { delay: String(toDelayUnit(repost.delayMinutes ?? defaultDelay, 1)) }),
     });
   }
