@@ -9,7 +9,15 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { AddEditModalProps } from '@gitroom/frontend/components/new-launch/add.edit.modal';
+import { AddEditModal, AddEditModalProps } from '@gitroom/frontend/components/new-launch/add.edit.modal';
+import { flushSync } from 'react-dom';
+import { fromUtc } from '@gitroom/frontend/components/layout/set.timezone';
+import { nextSharedSlot } from '@gitroom/helpers/utils/next.shared.slot';
+import {
+  matchesShortcut,
+  shortcutLabel,
+  useKeyboardShortcuts,
+} from '@gitroom/frontend/components/settings/keyboard.shortcuts';
 import clsx from 'clsx';
 import { useT } from '@gitroom/react/translation/get.transation.service.client';
 import { PicksSocialsComponent } from '@gitroom/frontend/components/new-launch/picks.socials.component';
@@ -78,6 +86,8 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
   const ref = useRef(null);
   const existingData = useExistingData();
   const [loading, setLoading] = useState(false);
+  const scheduleInFlight = useRef(false);
+  const { shortcuts } = useKeyboardShortcuts();
   const toaster = useToaster();
   const modal = useModals();
   const [showSettings, setShowSettings] = useState(false);
@@ -320,7 +330,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
   }, [existingData, mutate, modal, current, integrations]);
 
   const schedule = useCallback(
-    (type: 'draft' | 'now' | 'schedule' | 'update') => async () => {
+    (type: 'draft' | 'now' | 'schedule' | 'update', afterSave?: () => void) => async () => {
       let republish = false;
       // the channels saved as another type, the rest are saved as `type`
       const saveAs: Record<string, 'draft' | 'schedule' | 'update'> = {};
@@ -798,6 +808,10 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
               : t('updated_successfully', 'Updated successfully')
           );
         }
+        if (afterSave && !addEditSets) {
+          afterSave();
+          return;
+        }
         if (customClose) {
           setTimeout(() => {
             customClose();
@@ -824,6 +838,86 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
     ]
   );
 
+  // Share the primary action between the button and keyboard shortcuts.
+  const scheduleCalendar = async (continueNext = false) => {
+    if (
+      selectedIntegrations.length === 0 ||
+      loading ||
+      locked ||
+      scheduleInFlight.current
+    ) {
+      return;
+    }
+
+    const selected = selectedIntegrations.map((p) => p.integration);
+    const allIntegrations = props.allIntegrations || integrations;
+    const savedDate = Math.max(date.valueOf(),
+      ...selected.map((p) => (channelDates[p.id] || date).valueOf()));
+    const nextDate = continueNext
+      ? fromUtc(new Date(nextSharedSlot(savedDate, selected.map((p) => p.time))))
+      : null;
+
+    scheduleInFlight.current = true;
+    try {
+      await schedule('schedule', nextDate ? () => {
+        // Unmount the saved composer before initializing a fresh Zustand store.
+        flushSync(() => modal.closeAll());
+        useLaunchStore.getState().reset();
+        useLaunchStore.setState({ repeater: undefined });
+        modal.openModal({
+          id: 'add-edit-modal',
+          closeOnClickOutside: false,
+          removeLayout: true,
+          closeOnEscape: false,
+          withCloseButton: false,
+          askClose: true,
+          fullScreen: true,
+          classNames: { modal: 'w-[100%] max-w-[1400px] text-textColor' },
+          children: (
+            <AddEditModal
+              date={nextDate}
+              integrations={allIntegrations}
+              allIntegrations={allIntegrations}
+              selectedChannels={selected.map((p) => p.id)}
+              mutate={mutate}
+              reopenModal={props.reopenModal}
+              autoFocus
+            />
+          ),
+          size: '80%',
+        });
+      } : undefined)();
+    } finally {
+      scheduleInFlight.current = false;
+    }
+  };
+
+  const canUseScheduleShortcut =
+    !dummy && !addEditSets && !existingData.integration;
+  const canContinue = canUseScheduleShortcut && !customClose;
+
+  const onScheduleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (
+      !canUseScheduleShortcut ||
+      mobileSheet ||
+      showPostNow ||
+      event.nativeEvent.isComposing ||
+      !(event.target instanceof Node) ||
+      !event.currentTarget.contains(event.target)
+    ) {
+      return;
+    }
+
+    const next = canContinue && matchesShortcut(event.nativeEvent, shortcuts.scheduleNext);
+    if (!next && !matchesShortcut(event.nativeEvent, shortcuts.schedule)) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) {
+      void scheduleCalendar(next);
+    }
+  };
+
   const scheduleLabel = dummy
     ? t('create_output', 'Create output')
     : !existingData?.integration
@@ -844,7 +938,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
         {
           label: scheduleLabel,
           variant: 'primary',
-          onClick: schedule('schedule'),
+          onClick: () => void scheduleCalendar(),
         },
         ...(!dummy
           ? [
@@ -907,7 +1001,10 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
 
   return (
     <div className="w-full h-full flex-1 p-[40px] mobile:p-0 mobile:h-auto mobile:min-h-full flex relative">
-      <div className="flex flex-1 min-w-0 bg-newBgColorInner rounded-[20px] mobile:rounded-none flex-col">
+      <div
+        className="flex flex-1 min-w-0 bg-newBgColorInner rounded-[20px] mobile:rounded-none flex-col"
+        onKeyDownCapture={onScheduleKeyDown}
+      >
         <MobileTopBar
           onBack={askClose}
           actions={mobileActions}
@@ -1008,7 +1105,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
                         mobileTab === 'preview' && 'mobile:hidden'
                       )}
                     >
-                      {!hide && <EditorWrapper totalPosts={1} value="" />}
+                      {!hide && <EditorWrapper totalPosts={1} value="" autoFocus={props.autoFocus} />}
                     </div>
                     <div
                       id="social-empty"
@@ -1179,7 +1276,16 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
                   disabled={
                     selectedIntegrations.length === 0 || loading || locked
                   }
-                  onClick={schedule('schedule')}
+                  onClick={() => void scheduleCalendar()}
+                  aria-keyshortcuts={
+                    canUseScheduleShortcut ? shortcutLabel(shortcuts.schedule, true) : undefined
+                  }
+                  title={canUseScheduleShortcut
+                    ? shortcutLabel(shortcuts.schedule) + (canContinue
+                        ? ' · ' + shortcutLabel(shortcuts.scheduleNext) + ' — ' +
+                          t('shortcut_schedule_next', 'Schedule and compose next')
+                        : '')
+                    : undefined}
                   className="text-white relative min-w-[180px] btnSub disabled:cursor-not-allowed disabled:opacity-80 outline-none gap-[8px] flex justify-center items-center h-[44px] rounded-[8px] bg-[#612BD3] ps-[20px] pe-[16px]"
                 >
                   {loading && (
