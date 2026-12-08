@@ -929,7 +929,14 @@ export class XProvider extends SocialAbstract implements SocialProvider {
     // attempt count, but never poll forever.
     let waitedMs = 0;
     const maxWaitMs = 7 * 60 * 1000;
-    let processing = await this.mediaProcessingStatus(client, mediaId);
+    // An OAuth 2.0 token can expire during the wait; nothing is created yet,
+    // so the caller refreshes it and runs the comment again.
+    const status = () =>
+      this.mediaProcessingStatus(client, mediaId).catch((err) => {
+        this.throwIfTokenExpired(err, client);
+        throw err;
+      });
+    let processing = await status();
 
     while (processing && processing.state !== 'succeeded') {
       if (processing.state === 'failed' || waitedMs >= maxWaitMs) {
@@ -946,7 +953,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
       const waitMs = (processing.check_after_secs || 1) * 1000;
       await timer(waitMs);
       waitedMs += waitMs;
-      processing = await this.mediaProcessingStatus(client, mediaId);
+      processing = await status();
     }
   }
 

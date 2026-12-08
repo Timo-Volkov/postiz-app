@@ -426,4 +426,28 @@ describe('X provider OAuth 2.0 next to OAuth 1.0a', () => {
       expect(upload).toHaveBeenCalledTimes(1);
     });
   });
+  describe('blocking media wait of thread comments', () => {
+    const unauthorized = { code: 401, data: { title: 'Unauthorized', status: 401 } };
+
+    it('asks for a refresh when the OAuth 2.0 token expires during the processing wait', async () => {
+      const get = jest.spyOn(TwitterApiv2.prototype, 'get').mockRejectedValue(unauthorized);
+      await expect(
+        (provider as any).waitForMediaProcessing(new TwitterApi('expired'), '123')
+      ).rejects.toBeInstanceOf(RefreshToken);
+      expect(get).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps OAuth 1.0a errors as they were', async () => {
+      jest.spyOn(TwitterApiv2.prototype, 'get').mockRejectedValue(unauthorized);
+      const client = new TwitterApi({
+        appKey: 'k',
+        appSecret: 's',
+        accessToken: 't',
+        accessSecret: 'ts',
+      });
+      await expect(
+        (provider as any).waitForMediaProcessing(client, '123')
+      ).rejects.toBe(unauthorized);
+    });
+  });
 });
