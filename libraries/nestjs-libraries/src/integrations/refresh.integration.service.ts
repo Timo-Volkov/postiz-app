@@ -8,6 +8,8 @@ import {
 } from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
 import { TemporalService } from 'nestjs-temporal-core';
 import { timer } from '@gitroom/helpers/utils/timer';
+import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
+import { makeSecureId } from '@gitroom/nestjs-libraries/services/make.secure.id';
 
 @Injectable()
 export class RefreshIntegrationService {
@@ -17,7 +19,74 @@ export class RefreshIntegrationService {
     private _integrationService: IntegrationService,
     private _temporalService: TemporalService
   ) {}
+  // Two flows can refresh the same channel at once (two posts, a post and a
+  // mention lookup). A provider whose refresh token is single-use (X OAuth
+  // 2.0) accepts only the first, so the refreshes of a channel run one at a
+  // time: a flow that waited finds the tokens the first one stored through
+  // newerStoredChannel instead of spending the used refresh token again.
   async refresh(integration: Integration, cause = ''): Promise<false | AuthTokenDetails> {
+    const lock = await this.acquireRefreshLock(integration.id);
+    try {
+      return await this.refreshLocked(integration, cause);
+    } finally {
+      await this.releaseRefreshLock(integration.id, lock);
+    }
+  }
+
+  // Longer than a refresh takes (token call, database write, reConnect), so
+  // the lock outlives its holder only when the holder died.
+  private static readonly REFRESH_LOCK_MS = 30_000;
+  private static readonly REFRESH_LOCK_POLL_MS = 250;
+
+  // Without Redis, or when the holder doesn't let go in time, the refresh
+  // runs without the lock, like before.
+  private async acquireRefreshLock(id: string) {
+    const key = `refresh_lock:${id}`;
+    const value = makeSecureId(16);
+    const deadline = Date.now() + RefreshIntegrationService.REFRESH_LOCK_MS;
+    try {
+      while (true) {
+        if (
+          (await ioRedis.set(
+            key,
+            value,
+            'PX',
+            RefreshIntegrationService.REFRESH_LOCK_MS,
+            'NX'
+          )) === 'OK'
+        ) {
+          return value;
+        }
+        if (Date.now() >= deadline) {
+          return undefined;
+        }
+        await timer(RefreshIntegrationService.REFRESH_LOCK_POLL_MS);
+      }
+    } catch (err) {
+      return undefined;
+    }
+  }
+
+  // Only the holder deletes the lock: one that expired and was taken by
+  // another flow is left alone.
+  private async releaseRefreshLock(id: string, value?: string) {
+    if (!value) {
+      return;
+    }
+    const key = `refresh_lock:${id}`;
+    try {
+      if ((await ioRedis.get(key)) === value) {
+        await ioRedis.del(key);
+      }
+    } catch (err) {
+      /** the lock expires on its own **/
+    }
+  }
+
+  private async refreshLocked(
+    integration: Integration,
+    cause = ''
+  ): Promise<false | AuthTokenDetails> {
     const socialProvider = this._integrationManager.getSocialIntegration(
       integration.providerIdentifier
     );
@@ -48,7 +117,10 @@ export class RefreshIntegrationService {
         !socialProvider.isPageId?.(integration.rootInternalId || ''),
       integration.organizationId,
       integration.name,
-      integration.picture!,
+      // the picture is kept as it is: re-uploading it before the tokens are
+      // written would delay (or, on a crash, lose) a single-use refresh
+      // token X has already rotated
+      undefined,
       'social',
       integration.internalId,
       integration.providerIdentifier,
@@ -139,7 +211,8 @@ export class RefreshIntegrationService {
       stored.inBetweenSteps ||
       stored.internalId !== integration.internalId ||
       stored.providerIdentifier !== integration.providerIdentifier ||
-      stored.rootInternalId !== integration.rootInternalId ||
+      // an older workflow copy can lack the field: undefined is the same as null
+      (stored.rootInternalId ?? null) !== (integration.rootInternalId ?? null) ||
       !stored.refreshToken ||
       stored.refreshToken === integration.refreshToken
     ) {
