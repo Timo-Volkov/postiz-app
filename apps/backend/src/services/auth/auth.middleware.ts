@@ -7,6 +7,7 @@ import { UsersService } from '@gitroom/nestjs-libraries/database/prisma/users/us
 import {
   clearLegacyCookie,
   getCookieDomain,
+  getLegacyCookieDomain,
 } from '@gitroom/helpers/subdomain/subdomain.management';
 import { HttpForbiddenException } from '@gitroom/nestjs-libraries/services/exception.filter';
 import { MastraService } from '@gitroom/nestjs-libraries/chat/mastra.service';
@@ -47,6 +48,53 @@ const refuseStaleSelection = (res: Response, cookie: string) => {
   });
   res.header('reload', 'true');
   res.status(403).send();
+};
+
+// Set once a browser's cookies were moved to the app's host (COOKIE_HOST_ONLY)
+export const HOST_ONLY_MARKER_COOKIE = 'cookie_host_only';
+
+// COOKIE_HOST_ONLY: a session from before the switch still authenticates with
+// the parent domain copy, which login and logout replace, but an open session
+// would keep it (and send it to every site under that domain) for up to a
+// year. On the first authenticated request without the marker, write the
+// cookies the request used again on this host, expire the parent domain
+// copies and set the marker. Only cookie sessions: a header (NOT_SECURED,
+// extension) has nothing to move. Never fails the request.
+export const migrateLegacyCookies = (req: Request, res: Response) => {
+  try {
+    if (
+      !getLegacyCookieDomain() ||
+      req.headers.auth ||
+      !req.cookies?.auth ||
+      req.cookies?.[HOST_ONLY_MARKER_COOKIE]
+    ) {
+      return;
+    }
+
+    const options = {
+      domain: getCookieDomain(),
+      ...(!process.env.NOT_SECURED
+        ? {
+            secure: true,
+            httpOnly: true,
+            sameSite: 'none' as const,
+          }
+        : {}),
+      expires: new Date(Date.now() + 1000 * 60 * 60 * 24 * 365),
+    };
+
+    for (const name of ['auth', 'showorg', 'impersonate']) {
+      const value = req.cookies[name];
+      if (typeof value !== 'string' || !value) {
+        continue;
+      }
+      clearLegacyCookie(res, name);
+      res.cookie(name, value, options);
+    }
+    res.cookie(HOST_ONLY_MARKER_COOKIE, '1', options);
+  } catch (err) {
+    console.error('Could not move the cookies to the app host:', err);
+  }
 };
 
 @Injectable()
@@ -111,6 +159,7 @@ export class AuthMiddleware implements NestMiddleware {
             orgId: loadImpersonate.organization.id,
             paymentId: loadImpersonate.organization.paymentId,
           });
+          migrateLegacyCookies(req, res);
           next();
           return;
         }
@@ -162,6 +211,7 @@ export class AuthMiddleware implements NestMiddleware {
     } catch (err) {
       throw new HttpForbiddenException();
     }
+    migrateLegacyCookies(req, res);
     next();
   }
 }

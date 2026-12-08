@@ -8,6 +8,7 @@ jest.mock('isomorphic-dompurify', () => ({
 }));
 
 import express from 'express';
+import cookieParser from 'cookie-parser';
 import { AddressInfo } from 'net';
 import {
   appendLegacyCookieClears,
@@ -17,7 +18,13 @@ import {
   isCookieHostOnly,
   legacyCookieClearHeader,
 } from '@gitroom/helpers/subdomain/subdomain.management';
-import { removeAuth } from '@gitroom/backend/services/auth/auth.middleware';
+import {
+  AuthMiddleware,
+  HOST_ONLY_MARKER_COOKIE,
+  migrateLegacyCookies,
+  removeAuth,
+} from '@gitroom/backend/services/auth/auth.middleware';
+import { AuthService } from '@gitroom/helpers/auth/auth.service';
 import { UsersController } from '@gitroom/backend/api/routes/users.controller';
 
 // loaded untyped: next's global types in the backend program change how tsc
@@ -99,20 +106,38 @@ class Jar {
           Number(attributes['max-age']) <= 0) ||
         (attributes.expires !== undefined &&
           new Date(attributes.expires).getTime() <= Date.now());
-      // keyed by name, domain, host-only flag and path (as Chromium does)
-      this.cookies = this.cookies.filter(
+      // keyed by name, domain, host-only flag and path (as Chromium does); a
+      // replaced cookie keeps its creation time, so its place in the list
+      const index = this.cookies.findIndex(
         (c) =>
-          !(
-            c.name === cookie.name &&
-            c.domain === cookie.domain &&
-            c.hostOnly === cookie.hostOnly &&
-            c.path === cookie.path
-          )
+          c.name === cookie.name &&
+          c.domain === cookie.domain &&
+          c.hostOnly === cookie.hostOnly &&
+          c.path === cookie.path
       );
-      if (!expired) {
+      if (expired) {
+        if (index !== -1) {
+          this.cookies.splice(index, 1);
+        }
+      } else if (index !== -1) {
+        this.cookies[index] = cookie;
+      } else {
         this.cookies.push(cookie);
       }
     }
+  }
+
+  // the Cookie header a request to host sends: all paths are '/', so the
+  // order is the creation order
+  header(host: string) {
+    return this.cookies
+      .filter((c) =>
+        c.hostOnly
+          ? c.domain === host
+          : host === c.domain || host.endsWith('.' + c.domain)
+      )
+      .map((c) => `${c.name}=${encodeURIComponent(c.value)}`)
+      .join('; ');
   }
 
   // the cookies a request to host gets
@@ -129,13 +154,24 @@ class Jar {
 
 // run an express handler and return the Set-Cookie headers it sent
 const setCookiesOf = async (
-  handler: (req: express.Request, res: express.Response) => unknown
+  handler: (
+    req: express.Request,
+    res: express.Response,
+    next: () => void
+  ) => unknown,
+  cookieHeader?: string,
+  headers: Record<string, string> = {}
 ) => {
   const app = express();
+  app.use(cookieParser());
   app.post('/', async (req, res) => {
-    await handler(req, res);
+    try {
+      await handler(req, res, () => undefined);
+    } catch (err) {
+      res.status(500);
+    }
     if (!res.headersSent) {
-      res.status(200).send();
+      res.status(res.statusCode || 200).send();
     }
   });
   const server = app.listen(0);
@@ -143,6 +179,10 @@ const setCookiesOf = async (
     const { port } = server.address() as AddressInfo;
     const response = await fetch(`http://127.0.0.1:${port}/`, {
       method: 'POST',
+      headers: {
+        ...(cookieHeader ? { cookie: cookieHeader } : {}),
+        ...headers,
+      },
     });
     return response.headers.getSetCookie();
   } finally {
@@ -330,5 +370,183 @@ describe('frontend proxy cookies (next/server)', () => {
     expect(set[0]).not.toMatch(/Domain=/i);
     jar.apply(HOST, set);
     expect(jar.cookies).toEqual([]);
+  });
+});
+
+describe('moving an existing session to the app host (AuthMiddleware)', () => {
+  const token = () =>
+    AuthService.signJWT({ id: 'user-1', email: 'a@b.c', activated: true });
+  const LEGACY = 'Domain=.privatopia.de; Path=/';
+
+  const middleware = () =>
+    new AuthMiddleware(
+      {
+        getOrgsByUserId: jest.fn(async () => [
+          { id: 'org-1', apiKey: 'key', users: [{ disabled: false }] },
+          { id: 'org-2', apiKey: 'key', users: [{ disabled: false }] },
+        ]),
+        getUserOrg: jest.fn(async () => null),
+        updateApiKey: jest.fn(),
+      } as any,
+      {
+        getUserById: jest.fn(async () => ({
+          id: 'user-1',
+          email: 'a@b.c',
+          activated: true,
+          isSuperAdmin: false,
+        })),
+      } as any
+    );
+
+  // runs the middleware like the API does; reached tells if the request got
+  // to the controller
+  const request = async (jar: Jar, headers: Record<string, string> = {}) => {
+    let reached = false;
+    const set = await setCookiesOf(
+      async (req, res) => {
+        await middleware().use(req, res, () => {
+          reached = true;
+        });
+      },
+      jar.header(HOST),
+      headers
+    );
+    return { set, reached };
+  };
+
+  it('a legacy session: moved once, then left alone', async () => {
+    setEnv({ FRONTEND_URL: FRONTEND, COOKIE_HOST_ONLY: 'true' });
+    const jwt = token();
+    const jar = new Jar();
+    jar.apply(HOST, [`auth=${jwt}; ${LEGACY}`, `showorg=org-2; ${LEGACY}`]);
+
+    const first = await request(jar);
+    expect(first.reached).toBe(true);
+    jar.apply(HOST, first.set);
+    expect(jar.sentTo('other.privatopia.de', 'auth')).toEqual([]);
+    expect(jar.sentTo('other.privatopia.de', 'showorg')).toEqual([]);
+    expect(jar.sentTo(HOST, 'auth').map((c) => [c.value, c.hostOnly])).toEqual([
+      [jwt, true],
+    ]);
+    expect(jar.sentTo(HOST, 'showorg').map((c) => c.value)).toEqual(['org-2']);
+    expect(jar.sentTo(HOST, HOST_ONLY_MARKER_COOKIE)).toHaveLength(1);
+
+    const second = await request(jar);
+    expect(second.reached).toBe(true);
+    expect(second.set).toEqual([]);
+  });
+
+  it('both copies: the one the request used stays, on the app host only', async () => {
+    setEnv({ FRONTEND_URL: FRONTEND, COOKIE_HOST_ONLY: 'true' });
+    const legacy = token();
+    const jar = new Jar();
+    jar.apply(HOST, [`auth=${legacy}; ${LEGACY}`, 'auth=newer; Path=/']);
+    // express keeps the first copy: the older, parent domain one
+    const { set, reached } = await request(jar);
+    expect(reached).toBe(true);
+    jar.apply(HOST, set);
+    expect(jar.sentTo(HOST, 'auth').map((c) => [c.value, c.hostOnly])).toEqual([
+      [legacy, true],
+    ]);
+    expect(jar.cookies.filter((c) => !c.hostOnly)).toEqual([]);
+  });
+
+  it('nothing to move: switch off, header auth, marker set, apex domain', async () => {
+    const jwt = token();
+    const legacyJar = () => {
+      const jar = new Jar();
+      jar.apply(HOST, [`auth=${jwt}; ${LEGACY}`]);
+      return jar;
+    };
+
+    setEnv({ FRONTEND_URL: FRONTEND, COOKIE_HOST_ONLY: undefined });
+    expect(await request(legacyJar())).toEqual({ set: [], reached: true });
+
+    setEnv({ FRONTEND_URL: FRONTEND, COOKIE_HOST_ONLY: 'true' });
+    expect(await request(new Jar(), { auth: jwt })).toEqual({
+      set: [],
+      reached: true,
+    });
+
+    const marked = legacyJar();
+    marked.apply(HOST, [`${HOST_ONLY_MARKER_COOKIE}=1; Path=/`]);
+    expect(await request(marked)).toEqual({ set: [], reached: true });
+
+    setEnv({ FRONTEND_URL: 'https://privatopia.de', COOKIE_HOST_ONLY: 'true' });
+    const apex = new Jar();
+    apex.apply('privatopia.de', [`auth=${jwt}; ${LEGACY}`]);
+    let reached = false;
+    const set = await setCookiesOf(
+      async (req, res) =>
+        middleware().use(req, res, () => {
+          reached = true;
+        }),
+      apex.header('privatopia.de')
+    );
+    expect({ set, reached }).toEqual({ set: [], reached: true });
+  });
+
+  it('an impersonating super admin: auth and impersonate are moved', async () => {
+    setEnv({ FRONTEND_URL: FRONTEND, COOKIE_HOST_ONLY: 'true' });
+    const jwt = token();
+    const jar = new Jar();
+    jar.apply(HOST, [
+      `auth=${jwt}; ${LEGACY}`,
+      `impersonate=user-2; ${LEGACY}`,
+    ]);
+    let reached = false;
+    const set = await setCookiesOf(
+      async (req, res) =>
+        new AuthMiddleware(
+          {
+            getUserOrg: jest.fn(async () => ({
+              user: { id: 'user-2', email: 'x@y.z' },
+              organization: { id: 'org-9', users: [{ userId: 'user-2' }] },
+            })),
+          } as any,
+          {
+            getUserById: jest.fn(async () => ({
+              id: 'user-1',
+              activated: true,
+              isSuperAdmin: true,
+            })),
+          } as any
+        ).use(req, res, () => {
+          reached = true;
+        }),
+      jar.header(HOST)
+    );
+    expect(reached).toBe(true);
+    jar.apply(HOST, set);
+    expect(jar.cookies.filter((c) => !c.hostOnly)).toEqual([]);
+    expect(jar.sentTo(HOST, 'impersonate').map((c) => c.value)).toEqual([
+      'user-2',
+    ]);
+    expect(jar.sentTo(HOST, 'auth').map((c) => c.value)).toEqual([jwt]);
+  });
+
+  it('a refused request moves nothing', async () => {
+    setEnv({ FRONTEND_URL: FRONTEND, COOKIE_HOST_ONLY: 'true' });
+    const jar = new Jar();
+    jar.apply(HOST, [`auth=not-a-jwt; ${LEGACY}`]);
+    const { set, reached } = await request(jar);
+    expect(reached).toBe(false);
+    expect(set.some((h) => h.startsWith(HOST_ONLY_MARKER_COOKIE))).toBe(false);
+  });
+
+  it('never fails the request', () => {
+    setEnv({ FRONTEND_URL: FRONTEND, COOKIE_HOST_ONLY: 'true' });
+    const error = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    const res = {
+      cookie: () => {
+        throw new Error('broken');
+      },
+    } as any;
+    expect(() =>
+      migrateLegacyCookies({ headers: {}, cookies: { auth: 'x' } } as any, res)
+    ).not.toThrow();
+    error.mockRestore();
   });
 });
