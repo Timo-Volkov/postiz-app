@@ -20,7 +20,10 @@ import { ForgotReturnPasswordDto } from '@gitroom/nestjs-libraries/dtos/auth/for
 import { ForgotPasswordDto } from '@gitroom/nestjs-libraries/dtos/auth/forgot.password.dto';
 import { ResendActivationDto } from '@gitroom/nestjs-libraries/dtos/auth/resend-activation.dto';
 import { ApiTags } from '@nestjs/swagger';
-import { getCookieUrlFromDomain } from '@gitroom/helpers/subdomain/subdomain.management';
+import {
+  clearLegacyCookie,
+  getCookieDomain,
+} from '@gitroom/helpers/subdomain/subdomain.management';
 import { EmailService } from '@gitroom/nestjs-libraries/services/email.service';
 import { RealIP } from 'nestjs-real-ip';
 import { UserAgent } from '@gitroom/nestjs-libraries/user/user.agent';
@@ -94,8 +97,9 @@ export class AuthController {
         return;
       }
 
+      clearLegacyCookie(response, 'auth');
       response.cookie('auth', jwt, {
-        domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+        domain: getCookieDomain(),
         ...(!process.env.NOT_SECURED
           ? {
               secure: true,
@@ -111,8 +115,9 @@ export class AuthController {
       }
 
       if (typeof addedOrg !== 'boolean' && addedOrg?.organizationId) {
+        clearLegacyCookie(response, 'showorg');
         response.cookie('showorg', addedOrg.organizationId, {
-          domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+          domain: getCookieDomain(),
           ...(!process.env.NOT_SECURED
             ? {
                 secure: true,
@@ -160,8 +165,9 @@ export class AuthController {
         getOrgFromCookie
       );
 
+      clearLegacyCookie(response, 'auth');
       response.cookie('auth', jwt, {
-        domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+        domain: getCookieDomain(),
         ...(!process.env.NOT_SECURED
           ? {
               secure: true,
@@ -177,8 +183,9 @@ export class AuthController {
       }
 
       if (typeof addedOrg !== 'boolean' && addedOrg?.organizationId) {
+        clearLegacyCookie(response, 'showorg');
         response.cookie('showorg', addedOrg.organizationId, {
-          domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+          domain: getCookieDomain(),
           ...(!process.env.NOT_SECURED
             ? {
                 secure: true,
@@ -245,8 +252,9 @@ export class AuthController {
     @Res({ passthrough: true }) response: Response
   ) {
     const state = `login-${makeSecureId(16)}`;
+    clearLegacyCookie(response, 'oauth_state');
     response.cookie('oauth_state', state, {
-      domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+      domain: getCookieDomain(),
       ...(!process.env.NOT_SECURED
         ? {
             secure: true,
@@ -274,8 +282,9 @@ export class AuthController {
       return response.status(200).json({ can: false });
     }
 
+    clearLegacyCookie(response, 'auth');
     response.cookie('auth', activate, {
-      domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+      domain: getCookieDomain(),
       ...(!process.env.NOT_SECURED
         ? {
             secure: true,
@@ -389,8 +398,9 @@ export class AuthController {
       return response.json({ token });
     }
 
+    clearLegacyCookie(response, 'auth');
     response.cookie('auth', jwt, {
-      domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+      domain: getCookieDomain(),
       ...(!process.env.NOT_SECURED
         ? {
             secure: true,
@@ -409,8 +419,9 @@ export class AuthController {
     // org to it (mirrors register/login). showorg is also a header so the
     // NOT_SECURED setup, which can't set cross-site cookies, still works.
     if (typeof addedOrg !== 'boolean' && addedOrg?.organizationId) {
+      clearLegacyCookie(response, 'showorg');
       response.cookie('showorg', addedOrg.organizationId, {
-        domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+        domain: getCookieDomain(),
         ...(!process.env.NOT_SECURED
           ? {
               secure: true,

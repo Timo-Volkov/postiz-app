@@ -28,6 +28,7 @@ interface VariableContextInterface {
   neynarClientId: string;
   appleClientId: string;
   isSecured: boolean;
+  cookieHostOnly?: boolean;
   disableImageCompression: boolean;
   disableXAnalytics: boolean;
   language: string;
@@ -60,6 +61,7 @@ const VariableContext = createContext({
   discordUrl: '',
   uploadDirectory: '',
   isSecured: false,
+  cookieHostOnly: false,
   telegramBotName: '',
   facebookPixel: '',
   xPixel: '',

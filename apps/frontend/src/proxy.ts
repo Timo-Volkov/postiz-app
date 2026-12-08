@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { getCookieUrlFromDomain } from '@gitroom/helpers/subdomain/subdomain.management';
+import {
+  appendLegacyCookieClears,
+  getCookieDomain,
+} from '@gitroom/helpers/subdomain/subdomain.management';
 import { internalFetch } from '@gitroom/helpers/utils/internal.fetch';
 import acceptLanguage from 'accept-language';
 import {
@@ -84,8 +87,14 @@ export async function proxy(request: NextRequest) {
           }
         : {}),
       maxAge: -1,
-      domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+      domain: getCookieDomain(),
     });
+    // COOKIE_HOST_ONLY: also log out of a copy left on the parent domain
+    appendLegacyCookieClears(response.headers, [
+      'auth',
+      'showorg',
+      'impersonate',
+    ]);
     return response;
   }
 
@@ -129,11 +138,12 @@ export async function proxy(request: NextRequest) {
               secure: true,
               httpOnly: true,
               sameSite: false,
-              domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+              domain: getCookieDomain(),
             }
           : {}),
         expires: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000),
       });
+      appendLegacyCookieClears(redirect.headers, ['org']);
       return redirect;
     }
     return topResponse;
@@ -162,11 +172,12 @@ export async function proxy(request: NextRequest) {
                 secure: true,
                 httpOnly: true,
                 sameSite: false,
-                domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+                domain: getCookieDomain(),
               }
             : {}),
           expires: new Date(Date.now() + 1000 * 60 * 60 * 24 * 365),
         });
+        appendLegacyCookieClears(redirect.headers, ['showorg']);
       }
       return redirect;
     }

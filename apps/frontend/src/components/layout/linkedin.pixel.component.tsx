@@ -21,7 +21,7 @@ const readLinkedInClickId = () => {
 // adblocker stops the script. The app writes the same cookie itself, for the
 // 30 days LinkedIn keeps it, on the widest domain the browser accepts
 // (.postiz.com, like LinkedIn's script does) so the backend gets it too.
-const saveLinkedInClickIdFromUrl = () => {
+const saveLinkedInClickIdFromUrl = (hostOnly: boolean) => {
   try {
     const liFatId = new URLSearchParams(window.location.search).get(
       'li_fat_id'
@@ -35,7 +35,8 @@ const saveLinkedInClickIdFromUrl = () => {
       SameSite: 'Lax' as const,
       Secure: window.location.protocol === 'https:',
     };
-    const labels = window.location.hostname.split('.');
+    // COOKIE_HOST_ONLY: skip the parent domains, keep it on this host
+    const labels = hostOnly ? [] : window.location.hostname.split('.');
     for (let i = 2; i <= labels.length; i++) {
       setCookie('li_fat_id', liFatId, {
         ...options,
@@ -46,7 +47,7 @@ const saveLinkedInClickIdFromUrl = () => {
       }
     }
 
-    // localhost
+    // localhost, or COOKIE_HOST_ONLY
     setCookie('li_fat_id', liFatId, options);
   } catch (err) {}
 };
@@ -54,13 +55,13 @@ const saveLinkedInClickIdFromUrl = () => {
 // Unlike X's, LinkedIn's script has no switches for its automatic features:
 // it reports the page views and the text and link of the clicked elements.
 export const LinkedInPixelComponent = () => {
-  const { linkedinPixel } = useVariables();
+  const { linkedinPixel, cookieHostOnly } = useVariables();
 
   useEffect(() => {
     if (linkedinPixel) {
-      saveLinkedInClickIdFromUrl();
+      saveLinkedInClickIdFromUrl(!!cookieHostOnly);
     }
-  }, [linkedinPixel]);
+  }, [linkedinPixel, cookieHostOnly]);
 
   if (!linkedinPixel) {
     return null;

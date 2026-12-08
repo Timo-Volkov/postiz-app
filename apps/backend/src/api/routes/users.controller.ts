@@ -19,7 +19,10 @@ import { AuthService } from '@gitroom/backend/services/auth/auth.service';
 import { AuthService as AuthChecker } from '@gitroom/helpers/auth/auth.service';
 import { OrganizationService } from '@gitroom/nestjs-libraries/database/prisma/organizations/organization.service';
 import { CheckPolicies } from '@gitroom/backend/services/auth/permissions/permissions.ability';
-import { getCookieUrlFromDomain } from '@gitroom/helpers/subdomain/subdomain.management';
+import {
+  clearLegacyCookie,
+  getCookieDomain,
+} from '@gitroom/helpers/subdomain/subdomain.management';
 import { pricing } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
 import { ApiTags } from '@nestjs/swagger';
 import { UsersService } from '@gitroom/nestjs-libraries/database/prisma/users/users.service';
@@ -151,8 +154,9 @@ export class UsersController {
       throw new HttpException('Unauthorized', 400);
     }
 
+    clearLegacyCookie(response, 'impersonate');
     response.cookie('impersonate', id, {
-      domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+      domain: getCookieDomain(),
       ...(!process.env.NOT_SECURED
         ? {
             secure: true,
@@ -318,8 +322,9 @@ export class UsersController {
     @Body('id') id: string,
     @Res({ passthrough: true }) response: Response
   ) {
+    clearLegacyCookie(response, 'showorg');
     response.cookie('showorg', id, {
-      domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+      domain: getCookieDomain(),
       ...(!process.env.NOT_SECURED
         ? {
             secure: true,
@@ -382,8 +387,9 @@ export class UsersController {
   @Post('/logout')
   logout(@Res({ passthrough: true }) response: Response) {
     response.header('logout', 'true');
+    clearLegacyCookie(response, 'auth');
     response.cookie('auth', '', {
-      domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+      domain: getCookieDomain(),
       ...(!process.env.NOT_SECURED
         ? {
             secure: true,
@@ -395,8 +401,9 @@ export class UsersController {
       expires: new Date(0),
     });
 
+    clearLegacyCookie(response, 'showorg');
     response.cookie('showorg', '', {
-      domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+      domain: getCookieDomain(),
       ...(!process.env.NOT_SECURED
         ? {
             secure: true,
@@ -408,8 +415,9 @@ export class UsersController {
       expires: new Date(0),
     });
 
+    clearLegacyCookie(response, 'impersonate');
     response.cookie('impersonate', '', {
-      domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+      domain: getCookieDomain(),
       ...(!process.env.NOT_SECURED
         ? {
             secure: true,

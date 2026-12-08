@@ -21,7 +21,7 @@ const readXClickId = () => {
 // script. The app writes the same cookie itself, in X's format, on the widest
 // domain the browser accepts (.postiz.com, like X's script does) so the
 // backend gets it too.
-const saveXClickIdFromUrl = () => {
+const saveXClickIdFromUrl = (hostOnly: boolean) => {
   try {
     const twclid = new URLSearchParams(window.location.search).get('twclid');
     if (!twclid || twclid.length > 500 || twclid === readXClickId()) {
@@ -38,7 +38,8 @@ const saveXClickIdFromUrl = () => {
       SameSite: 'Lax' as const,
       Secure: window.location.protocol === 'https:',
     };
-    const labels = window.location.hostname.split('.');
+    // COOKIE_HOST_ONLY: skip the parent domains, keep it on this host
+    const labels = hostOnly ? [] : window.location.hostname.split('.');
     for (let i = 2; i <= labels.length; i++) {
       setCookie('_twclid', value, {
         ...options,
@@ -49,7 +50,7 @@ const saveXClickIdFromUrl = () => {
       }
     }
 
-    // localhost
+    // localhost, or COOKIE_HOST_ONLY
     setCookie('_twclid', value, options);
   } catch (err) {}
 };
@@ -60,13 +61,13 @@ const saveXClickIdFromUrl = () => {
 // The switches aren't documented by X, they are read from uwt.js and only
 // work with the string 'false' and the pixel id.
 export const XPixelComponent = () => {
-  const { xPixel } = useVariables();
+  const { xPixel, cookieHostOnly } = useVariables();
 
   useEffect(() => {
     if (xPixel) {
-      saveXClickIdFromUrl();
+      saveXClickIdFromUrl(!!cookieHostOnly);
     }
-  }, [xPixel]);
+  }, [xPixel, cookieHostOnly]);
 
   if (!xPixel) {
     return null;

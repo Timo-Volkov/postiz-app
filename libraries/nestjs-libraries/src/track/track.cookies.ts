@@ -1,14 +1,14 @@
-import { getCookieUrlFromDomain } from '@gitroom/helpers/subdomain/subdomain.management';
+import { getCookieDomain } from '@gitroom/helpers/subdomain/subdomain.management';
 
 const DAY = 1000 * 60 * 60 * 24;
 
 // The visitor cookies live on the root domain, so postiz.com and
-// platform.postiz.com share them.
+// platform.postiz.com share them (on the app's host only with COOKIE_HOST_ONLY).
 export const trackCookieOptions = (
   expiresInDays: number,
   httpOnly: boolean
 ) => ({
-  domain: getCookieUrlFromDomain(process.env.FRONTEND_URL!),
+  domain: getCookieDomain(),
   ...(!process.env.NOT_SECURED
     ? {
         secure: true,
