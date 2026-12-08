@@ -17,6 +17,7 @@ import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.reque
 import { Organization, User } from '@prisma/client';
 import { GetPostsDto } from '@gitroom/nestjs-libraries/dtos/posts/get.posts.dto';
 import { GetPostsListDto } from '@gitroom/nestjs-libraries/dtos/posts/get.posts.list.dto';
+import { SearchPostsDto } from '@gitroom/nestjs-libraries/dtos/posts/search.posts.dto';
 import { CheckPolicies } from '@gitroom/backend/services/auth/permissions/permissions.ability';
 import { ApiTags } from '@nestjs/swagger';
 import { GeneratorDto } from '@gitroom/nestjs-libraries/dtos/generator/generator.dto';
@@ -160,6 +161,14 @@ export class PostsController {
     @Query() query: GetPostsListDto
   ) {
     return this._postsService.getPostsList(org.id, query);
+  }
+
+  @Get('/search')
+  searchPosts(
+    @GetOrgFromRequest() org: Organization,
+    @Query() query: SearchPostsDto
+  ) {
+    return this._postsService.searchPosts(org.id, query);
   }
 
   @Get('/old')
@@ -310,10 +319,9 @@ export class PostsController {
     // 'update' is the safe default: clients that don't send an action must
     // never requeue (and thereby republish) a post by accident
     @Body('action') action: 'schedule' | 'update' = 'update',
-    @Body('republish') republish = false,
     @Body('expectedPublishDate') expectedPublishDate?: string
   ) {
-    return this._postsService.changeDate(org.id, id, date, action, republish, expectedPublishDate);
+    return this._postsService.changeDate(org.id, id, date, action, expectedPublishDate);
   }
 
   @Post('/separate-posts')

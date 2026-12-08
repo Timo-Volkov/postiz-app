@@ -21,7 +21,7 @@ import { MediaProcessorJob } from '@gitroom/nestjs-libraries/upload/media.proces
 import { extname } from 'path';
 import { randomBytes } from 'crypto';
 import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
-import { ssrfSafeDispatcher } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
+import { getSsrfSafeDispatcher } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
 import {
   getMaxSize,
   uploadStreamToStorage,
@@ -119,13 +119,17 @@ export class MediaService {
       const generating = await this._subscriptionService.useCredit(
         org,
         'ai_images',
-        async () => {
+        async (creditId) => {
           if (generatePromptFirst) {
             prompt = await this._openAi.generatePromptForPicture(prompt);
             console.log('Prompt:', prompt);
           }
-          return this._openAi.generateImage(prompt);
-        }
+          return {
+            output: await this._openAi.generateImage(prompt),
+            creditId,
+          };
+        },
+        !!process.env.STRIPE_PUBLISHABLE_KEY
       );
 
       return generating;
@@ -142,7 +146,7 @@ export class MediaService {
     try {
       response = await fetch(url, {
         // @ts-ignore — undici option, not in lib.dom fetch types
-        dispatcher: ssrfSafeDispatcher,
+        dispatcher: getSsrfSafeDispatcher(),
       });
     } catch (err) {
       // Network-level failure (DNS, connection refused, SSRF block, etc.) —
@@ -519,7 +523,7 @@ export class MediaService {
 
     if (!video.trial && org.isTrailing) {
       throw new HttpException(
-        `This video is not available in trial mode. To use it now, open ${process.env.FRONTEND_URL}/billing and click "Finish trial" (this charges the plan immediately)`,
+        `This video is not available in trial mode. To use it now, open ${process.env.FRONTEND_URL}/billing and click "End trial and pay now" (this charges the plan immediately). Only an admin or the super admin of the organization can end the trial and pay`,
         406
       );
     }
@@ -547,7 +551,7 @@ export class MediaService {
 
     if (!video.trial && org.isTrailing) {
       throw new HttpException(
-        `This video is not available in trial mode. To use it now, open ${process.env.FRONTEND_URL}/billing and click "Finish trial" (this charges the plan immediately)`,
+        `This video is not available in trial mode. To use it now, open ${process.env.FRONTEND_URL}/billing and click "End trial and pay now" (this charges the plan immediately). Only an admin or the super admin of the organization can end the trial and pay`,
         406
       );
     }
@@ -560,19 +564,30 @@ export class MediaService {
     try {
       const video = await this.validateVideoRequest(org, body);
 
-      return await this._subscriptionService.useCredit(
+      const { media, creditId } = await this._subscriptionService.useCredit(
         org,
         'ai_videos',
-        async () => {
+        async (creditId) => {
           const loadedData = await video.instance.process(
             body.output,
             body.customParams
           );
 
           const file = await this.storage.uploadSimple(loadedData);
-          return this.saveFile(org.id, file.split('/').pop(), file);
+          return {
+            media: await this.saveFile(org.id, file.split('/').pop(), file),
+            creditId,
+          };
         }
       );
+
+      await this._subscriptionService.linkCreditsToMedia(
+        org.id,
+        [creditId],
+        media.id
+      );
+
+      return media;
     } catch (err) {
       throw generationError(err);
     }

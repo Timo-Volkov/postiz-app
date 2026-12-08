@@ -10,6 +10,11 @@ import dayjs from 'dayjs';
 import { ForgotReturnPasswordDto } from '@gitroom/nestjs-libraries/dtos/auth/forgot-return.password.dto';
 import { EmailService } from '@gitroom/nestjs-libraries/services/email.service';
 import { NewsletterService } from '@gitroom/nestjs-libraries/newsletter/newsletter.service';
+import { AttributionService } from '@gitroom/nestjs-libraries/services/attribution/attribution.service';
+import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
+import { makeSecureId } from '@gitroom/nestjs-libraries/services/make.secure.id';
+import { TrackService } from '@gitroom/nestjs-libraries/track/track.service';
+import { TrackEnum } from '@gitroom/nestjs-libraries/user/track.enum';
 
 @Injectable()
 export class AuthService {
@@ -17,7 +22,9 @@ export class AuthService {
     private _userService: UsersService,
     private _organizationService: OrganizationService,
     private _emailService: EmailService,
-    private _providerManager: AuthProviderManager
+    private _providerManager: AuthProviderManager,
+    private _attributionService: AttributionService,
+    private _trackService: TrackService
   ) {}
   async canRegister(provider: string) {
     if (
@@ -35,7 +42,8 @@ export class AuthService {
     body: CreateOrgUserDto | LoginUserDto,
     ip: string,
     userAgent: string,
-    addToOrg?: boolean | { orgId: string; role: 'USER' | 'ADMIN'; id: string }
+    addToOrg?: boolean | { orgId: string; role: 'USER' | 'ADMIN'; id: string },
+    pixel?: ReturnType<TrackService['identify']>
   ) {
     if (provider === Provider.LOCAL) {
       if (process.env.DISALLOW_PLUS && body.email.includes('+')) {
@@ -60,6 +68,12 @@ export class AuthService {
           userAgent
         );
 
+        this._attributionService
+          .lead(create.users[0].user, body.attribution)
+          .catch((err) => {});
+
+        this.trackRegistration(create.users[0].user, ip, userAgent, pixel);
+
         const addedOrg =
           addToOrg && typeof addToOrg !== 'boolean'
             ? await this._organizationService.addUserToOrg(
@@ -83,18 +97,36 @@ export class AuthService {
         throw new Error('Invalid user name or password');
       }
 
+      // Existing user logging in with a valid team invite: join the inviting
+      // org. Done BEFORE the activation gate on purpose, so a not-yet-activated
+      // user still gets the membership recorded -- the same model as a brand-new
+      // signup via invite, which is also added to the org while still
+      // unactivated. Activation remains required to actually use it: the throw
+      // below (and the auth middleware) keep an unactivated user out until they
+      // verify their email.
+      const addedOrg =
+        addToOrg && typeof addToOrg !== 'boolean'
+          ? await this._organizationService.addUserToOrg(
+              user.id,
+              addToOrg.id,
+              addToOrg.orgId,
+              addToOrg.role
+            )
+          : false;
+
       if (!user.activated) {
         throw new Error('User is not activated');
       }
 
-      return { addedOrg: false, jwt: await this.jwt(user) };
+      return { addedOrg, jwt: await this.jwt(user) };
     }
 
     const user = await this.loginOrRegisterProvider(
       provider,
       body as CreateOrgUserDto,
       ip,
-      userAgent
+      userAgent,
+      pixel
     );
 
     const addedOrg =
@@ -141,10 +173,15 @@ export class AuthService {
     provider: Provider,
     body: CreateOrgUserDto,
     ip: string,
-    userAgent: string
+    userAgent: string,
+    pixel?: ReturnType<TrackService['identify']>
   ) {
     const providerInstance = this._providerManager.getProvider(provider);
-    const providerUser = await providerInstance.getUser(body.providerToken);
+    const providerToken = await this.loadProviderToken(
+      provider,
+      body.providerToken
+    );
+    const providerUser = await providerInstance.getUser(providerToken);
 
     if (!providerUser) {
       throw new Error('Invalid provider token');
@@ -179,17 +216,38 @@ export class AuthService {
       (err) => {}
     );
 
+    this._attributionService
+      .lead(create.users[0].user, body.attribution)
+      .catch((err) => {});
+
+    this.trackRegistration(create.users[0].user, ip, userAgent, pixel);
+
     await NewsletterService.register(providerUser.email);
 
     try {
       if (providerInstance?.postRegistration) {
-        await providerInstance.postRegistration(body.providerToken, create.id);
+        await providerInstance.postRegistration(providerToken, create.id);
       }
     } catch (err) {
       // Don't fail registration if postRegistration fails
     }
 
     return create.users[0].user;
+  }
+
+  private async storeProviderToken(provider: string, token: string) {
+    const id = makeSecureId(64);
+    await ioRedis.set(`providerToken:${provider}:${id}`, token, 'EX', 3600);
+    return id;
+  }
+
+  private async loadProviderToken(provider: string, id: string) {
+    const token = await ioRedis.get(`providerToken:${provider}:${id}`);
+    if (!token) {
+      throw new Error('Invalid provider token');
+    }
+
+    return token;
   }
 
   private async _track(
@@ -215,6 +273,31 @@ export class AuthService {
         });
       } catch (err) {}
     }
+  }
+
+  // The web app's sign-up goes to the ads platforms from here, where the user
+  // (and the email every platform matches with) exists, with the event id the
+  // browser pixels get in the response
+  private trackRegistration(
+    user: User,
+    ip: string,
+    userAgent: string,
+    pixel?: ReturnType<TrackService['identify']>
+  ) {
+    if (!pixel) {
+      return;
+    }
+
+    this._trackService
+      .track({
+        eventId: pixel.uniqueId,
+        event: TrackEnum.CompleteRegistration,
+        ip,
+        userAgent,
+        user,
+        identifiers: pixel.identifiers,
+      })
+      .catch((err) => {});
   }
 
   async forgot(email: string) {
@@ -300,7 +383,8 @@ export class AuthService {
     code: string,
     redirectUri?: string,
     state?: string,
-    stateCookie?: string
+    stateCookie?: string,
+    addToOrg?: boolean | { orgId: string; role: 'USER' | 'ADMIN'; id: string }
   ) {
     // the mobile app passes redirect_uri and keeps no cookies, the web flow
     // never passes it, so the state nonce is only enforced for the web flow
@@ -323,10 +407,22 @@ export class AuthService {
       provider as Provider
     );
     if (checkExists) {
-      return { jwt: await this.jwt(checkExists) };
+      // Existing user signing in via OAuth while holding a valid team invite.
+      // This path bypasses routeAuth, so join the inviting org here too (OAuth
+      // accounts are always activated, so there is no activation gate to clear).
+      const addedOrg =
+        addToOrg && typeof addToOrg !== 'boolean'
+          ? await this._organizationService.addUserToOrg(
+              checkExists.id,
+              addToOrg.id,
+              addToOrg.orgId,
+              addToOrg.role
+            )
+          : false;
+      return { jwt: await this.jwt(checkExists), addedOrg };
     }
 
-    return { token };
+    return { token: await this.storeProviderToken(provider, token) };
   }
 
   private async jwt(user: User) {

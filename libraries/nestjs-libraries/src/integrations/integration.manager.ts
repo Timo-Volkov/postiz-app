@@ -33,6 +33,7 @@ import { GmbProvider } from '@gitroom/nestjs-libraries/integrations/social/gmb.p
 import { KickProvider } from '@gitroom/nestjs-libraries/integrations/social/kick.provider';
 import { TwitchProvider } from '@gitroom/nestjs-libraries/integrations/social/twitch.provider';
 import { SocialAbstract } from '@gitroom/nestjs-libraries/integrations/social.abstract';
+import { AutomationActionParams } from '@gitroom/nestjs-libraries/integrations/automation.decorator';
 import { MoltbookProvider } from '@gitroom/nestjs-libraries/integrations/social/moltbook.provider';
 import { SkoolProvider } from '@gitroom/nestjs-libraries/integrations/social/skool.provider';
 import { WhopProvider } from '@gitroom/nestjs-libraries/integrations/social/whop.provider';
@@ -138,6 +139,7 @@ export class IntegrationManager {
             isExternal: !!p.externalUrl,
             isWeb3: !!p.isWeb3,
             isChromeExtension: !!p.isChromeExtension,
+            analyticsDays: p.analyticsDays?.() || [],
             ...(p.extensionCookies
               ? { extensionCookies: p.extensionCookies }
               : {}),
@@ -226,6 +228,26 @@ export class IntegrationManager {
       .filter((f) => f.plugs.length);
   }
 
+  // The providers that can run automations and the actions each one has
+  getAllAutomations(): {
+    name: string;
+    identifier: string;
+    actions: (AutomationActionParams & { methodName: string })[];
+  }[] {
+    return socialIntegrationList
+      .filter(
+        (p) => !!p.automationEvents && !this.isHiddenProvider(p.identifier)
+      )
+      .map((p) => ({
+        name: p.name,
+        identifier: p.identifier,
+        actions:
+          Reflect.getMetadata('custom:automation', p.constructor.prototype) ||
+          [],
+      }))
+      .filter((p) => p.actions.length);
+  }
+
   getInternalPlugs(providerName: string) {
     const p = socialIntegrationList.find((p) => p.identifier === providerName)!;
     return {
@@ -241,6 +263,22 @@ export class IntegrationManager {
 
   getAllowedSocialsIntegrations() {
     return socialIntegrationList.map((p) => p.identifier);
+  }
+
+  // Providers that connect with a plain redirect to the platform - nothing to
+  // type or install first - so following a link is enough (the same ones the
+  // invite links of the add-channel screen offer)
+  getLinkableSocialsIntegrations() {
+    return socialIntegrationList
+      .filter(
+        (p) =>
+          !this.isHiddenProvider(p.identifier) &&
+          !p.externalUrl &&
+          !p.customFields &&
+          !p.isWeb3 &&
+          !p.isChromeExtension
+      )
+      .map((p) => p.identifier);
   }
   getSocialIntegration(integration: string): SocialProvider {
     return socialIntegrationList.find((i) => i.identifier === integration)!;

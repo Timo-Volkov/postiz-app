@@ -34,6 +34,7 @@ export interface AddEditModalProps {
   mutate: () => void;
   padding?: string;
   customClose?: () => void;
+  onClose?: () => void;
   onlyValues?: Array<{
     content: string;
     delay?: number;

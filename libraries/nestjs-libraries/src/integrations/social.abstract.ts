@@ -1,9 +1,11 @@
 import { timer } from '@gitroom/helpers/utils/timer';
 import { Integration } from '@prisma/client';
 import {
+  AnalyticsBreakdown,
   AuthTokenDetails,
   PendingCheckResponse,
 } from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
+import { lowerCase, upperFirst } from 'lodash';
 import { ApplicationFailure } from '@temporalio/activity';
 import { setHeartbeatDetails } from '@gitroom/nestjs-libraries/temporal/temporal.heartbeat';
 import {
@@ -123,6 +125,18 @@ export class PublishedWithError extends ApplicationFailure {
   }
 }
 
+export function rangeReadFailure(response: {
+  status: number;
+  statusText: string;
+  ok: boolean;
+}) {
+  return JSON.stringify({
+    status: response.status,
+    statusText: response.statusText,
+    ok: response.ok,
+  });
+}
+
 export class BadBody extends ApplicationFailure {
   constructor(identifier: string, json: string, body: BodyInit, message = '') {
     super(truncateForTemporal(message, MAX_FAILURE_MESSAGE), 'bad_body', true, [
@@ -179,7 +193,7 @@ export abstract class SocialAbstract {
    */
   public migrationMatch(
     auth: Pick<AuthTokenDetails, 'id' | 'username'>,
-    integration: Integration
+    integration: Omit<Integration, 'token' | 'refreshToken'>
   ): boolean {
     return !!auth.username && auth.username === integration.profile;
   }
@@ -247,6 +261,58 @@ export abstract class SocialAbstract {
   // axios with a user-influenced URL.
   protected getSsrfSafeAxios() {
     return getSsrfSafeAxios();
+  }
+
+  // A platform's { key: count } split of a metric as a breakdown group, for
+  // AnalyticsData.breakdowns. Keys are renamed with `names` (keyed in
+  // lowercase) or sentence cased. The parts keep a fixed order, so each keeps
+  // its chart color on every card: the named ones first, in `names` order
+  // and 0 when missing, then the rest in the platform's order. Past 6 parts
+  // the smallest fold into "Other" (the chart has 6 colors). Nothing above 0
+  // gives no group.
+  protected toBreakdown(
+    label: string,
+    values: Record<string, number | string> | undefined,
+    names: Record<string, string> = {}
+  ): AnalyticsBreakdown[] {
+    const totals = new Map<string, number>();
+    for (const name of Object.values(names)) {
+      totals.set(name, 0);
+    }
+    for (const [key, total] of Object.entries(values || {})) {
+      const name = names[key.toLowerCase()] || upperFirst(lowerCase(key));
+      totals.set(name, (totals.get(name) || 0) + (Number(total) || 0));
+    }
+
+    let parts = [...totals].map(([name, total]) => ({ label: name, total }));
+    if (!parts.some((p) => p.total > 0)) {
+      return [];
+    }
+
+    if (parts.length > 6) {
+      // a part already named "Other" joins the folded one
+      const keep = parts
+        .filter((p) => p.label !== 'Other')
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 5)
+        .map((p) => p.label);
+      parts = [
+        ...parts.filter((p) => keep.includes(p.label)),
+        {
+          label: 'Other',
+          total: parts
+            .filter((p) => !keep.includes(p.label))
+            .reduce((all, p) => all + p.total, 0),
+        },
+      ];
+    }
+
+    return [
+      {
+        label,
+        values: parts.map((p) => ({ label: p.label, total: String(p.total) })),
+      },
+    ];
   }
 
   protected assetBoolean(value: boolean | string) {
@@ -400,9 +466,10 @@ export abstract class SocialAbstract {
         // response.body here would silently load the whole file into memory and
         // upload corrupted chunks.
         if (response.status !== 206) {
+          await response.body?.cancel().catch(() => {});
           throw new BadBody(
             identifier,
-            '{}',
+            rangeReadFailure(response),
             Buffer.from('{}'),
             `Media server did not honor the range request (status ${response.status})`
           );

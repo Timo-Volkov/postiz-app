@@ -75,11 +75,14 @@ export class OrganizationRepository {
     return this._organization.model.organization.count();
   }
 
+  // The org's owner (an invite only ever grants USER or ADMIN), so inviting a
+  // super admin into an org can't turn its API key into the super-admin API
   getSuperAdminUser(orgId: string) {
     return this._userOrg.model.userOrganization.findFirst({
       where: {
         organizationId: orgId,
         disabled: false,
+        role: Role.SUPERADMIN,
         user: {
           isSuperAdmin: true,
           deletedAt: null,
@@ -420,6 +423,18 @@ export class OrganizationRepository {
       return false;
     }
 
+    const checkIfMemberExists =
+      await this._userOrg.model.userOrganization.findFirst({
+        where: {
+          userId,
+          organizationId: orgId,
+        },
+      });
+
+    if (checkIfMemberExists) {
+      return false;
+    }
+
     const checkForSubscription =
       await this._organization.model.organization.findFirst({
         where: {
@@ -648,6 +663,23 @@ export class OrganizationRepository {
       },
       data: {
         deletedAt: new Date(),
+      },
+    });
+  }
+
+  updateTeamMemberRole(orgId: string, userId: string, role: 'USER' | 'ADMIN') {
+    return this._userOrg.model.userOrganization.update({
+      where: {
+        userId_organizationId: {
+          userId,
+          organizationId: orgId,
+        },
+      },
+      data: {
+        role,
+      },
+      select: {
+        id: true,
       },
     });
   }

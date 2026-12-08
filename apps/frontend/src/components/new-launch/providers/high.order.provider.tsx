@@ -21,10 +21,13 @@ import useSWR from 'swr';
 import { InternalChannels } from '@gitroom/frontend/components/launches/internal.channels';
 import { isMissingDelay, withDefaultDelay } from '@gitroom/helpers/utils/scheduled.delay';
 import { useDefaultDelay } from '@gitroom/frontend/components/settings/default-delay.context';
+import { AutomationSelect } from '@gitroom/frontend/components/launches/automation.select.component';
+import { useAutomationTypes } from '@gitroom/frontend/components/automations/use.automations';
 import { createPortal } from 'react-dom';
 import clsx from 'clsx';
 import SafeImage from '@gitroom/react/helpers/safe.image';
 import { GlobalPlugsSection, useGlobalPlugOptions } from '@gitroom/frontend/components/new-launch/global.plugs.section';
+import { PlatformIcon } from '@gitroom/frontend/components/ui/platform.icon.component';
 import { useMediaSettingsValues } from '@gitroom/frontend/components/new-launch/media.settings.section';
 
 class Empty {
@@ -175,6 +178,12 @@ export const withProvider = function <T extends object>(params: {
       {
         revalidateOnReconnect: true,
       }
+    );
+
+    // the platform can answer the comments of the post with an automation
+    const { data: automationTypes } = useAutomationTypes();
+    const hasAutomations = !!automationTypes?.some(
+      (p) => p.identifier === selectedIntegration.integration.identifier
     );
 
     const value = useMemo(() => {
@@ -333,7 +342,10 @@ export const withProvider = function <T extends object>(params: {
                   }
                 />
               ))}
-            {(SettingsComponent || !!data?.internalPlugs?.length || hasGlobalPlugs) &&
+            {(SettingsComponent ||
+              !!data?.internalPlugs?.length ||
+              hasGlobalPlugs ||
+              hasAutomations) &&
               createPortal(
                 <div data-id={props.id} className={isGlobal ? 'bg-newSettings pb-[12px] px-[12px] mobile:bg-transparent mobile:px-[16px]' : 'hidden bg-newSettings px-[12px] pb-[12px] mobile:bg-transparent mobile:px-[16px]'}>
                   {isGlobal && (
@@ -349,12 +361,13 @@ export const withProvider = function <T extends object>(params: {
                           className="min-w-[42px] min-h-[42px] w-[42px] h-[42px] rounded-full"
                           src={selectedIntegration?.integration.picture}
                         />
-                        <SafeImage
-                          alt={selectedIntegration?.integration.identifier}
-                          width={16}
-                          height={16}
-                          className="rounded-[16px] min-w-[16px] min-h-[16px] w-[16px] h-[16px] absolute bottom-0 end-0"
-                          src={`/icons/platforms/${selectedIntegration?.integration.identifier}.png`}
+                        <PlatformIcon
+                          identifier={selectedIntegration?.integration.identifier}
+                          size={16}
+                          channel={selectedIntegration?.integration.internalId}
+                          className="absolute bottom-0 end-0"
+                          iconClassName="rounded-[16px] min-w-[16px] min-h-[16px] w-[16px] h-[16px]"
+                          markClassName="-mb-[4px] -me-[8px] bg-newSettings"
                         />
                       </div>
                       <div className="text-[20px]">{selectedIntegration?.integration.name}</div>
@@ -362,6 +375,7 @@ export const withProvider = function <T extends object>(params: {
                   )}
                   {SettingsComponent && <SettingsComponent />}
                   {hasGlobalPlugs && <GlobalPlugsSection options={globalPlugs} />}
+                  {hasAutomations && !dummy && <AutomationSelect />}
                   {!!data?.internalPlugs?.length && !dummy && (
                     <InternalChannels plugs={data?.internalPlugs} />
                   )}
@@ -373,6 +387,7 @@ export const withProvider = function <T extends object>(params: {
               !SettingsComponent &&
               !hasGlobalPlugs &&
               !hasMediaSettings &&
+              !hasAutomations &&
               createPortal(
                 <style>{`#wrapper-settings {display: none !important;} #social-empty {display: block !important;}`}</style>,
                 document.querySelector('#social-settings') ||
