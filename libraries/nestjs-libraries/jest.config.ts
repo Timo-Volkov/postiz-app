@@ -5,7 +5,11 @@ export default {
   displayName: 'nestjs-libraries',
   testEnvironment: 'node',
   rootDir: '../..',
-  roots: ['<rootDir>/libraries/nestjs-libraries/src'],
+  // also the backend controllers that wrap the library services
+  roots: [
+    '<rootDir>/libraries/nestjs-libraries/src',
+    '<rootDir>/apps/backend/src',
+  ],
   testMatch: ['**/*.spec.ts'],
   transform: {
     '^.+\\.js$': [
@@ -33,5 +37,6 @@ export default {
     '^@gitroom/nestjs-libraries/(.*)$':
       '<rootDir>/libraries/nestjs-libraries/src/$1',
     '^@gitroom/helpers/(.*)$': '<rootDir>/libraries/helpers/src/$1',
+    '^@gitroom/backend/(.*)$': '<rootDir>/apps/backend/src/$1',
   },
 };

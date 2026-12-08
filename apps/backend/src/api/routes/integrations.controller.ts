@@ -410,6 +410,17 @@ export class IntegrationsController {
     @GetOrgFromRequest() org: Organization,
     @Body() body: IntegrationFunctionDto
   ): Promise<any> {
+    return this.runIntegrationFunction(org, body, false);
+  }
+
+  // One refresh per request, like the public API tool call: a token that is
+  // refreshed fine and still rejected would otherwise refresh and call the
+  // platform forever.
+  private async runIntegrationFunction(
+    org: Organization,
+    body: IntegrationFunctionDto,
+    refreshed: boolean
+  ): Promise<any> {
     const getIntegration = await this._integrationService.getIntegrationById(
       org.id,
       body.id
@@ -477,7 +488,7 @@ export class IntegrationsController {
           return false;
         }
 
-        if (err instanceof RefreshToken) {
+        if (err instanceof RefreshToken && !refreshed) {
           const data = await this._refreshIntegrationService.refresh(
             getIntegration
           );
@@ -492,7 +503,7 @@ export class IntegrationsController {
             if (integrationProvider.refreshWait) {
               await timer(10000);
             }
-            return this.functionIntegration(org, body);
+            return this.runIntegrationFunction(org, body, true);
           }
 
           return false;
