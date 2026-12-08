@@ -396,7 +396,10 @@ export class XProvider extends SocialAbstract implements SocialProvider {
     // A reply is a non-idempotent create. Never retry an ambiguous API result.
     try {
       await client.v2.tweet({ text: message, reply: { in_reply_to_tweet_id: postId } });
-    } catch {
+    } catch (err) {
+      // An expired OAuth 2.0 token is rejected before anything is created:
+      // the scheduled engagement loop refreshes it and runs the comment again.
+      this.throwIfTokenExpired(err, client);
       throw new BadBody(this.identifier, '{}', Buffer.from('{}'), 'X comment could not be confirmed; check the account before retrying');
     }
   }
@@ -429,7 +432,8 @@ export class XProvider extends SocialAbstract implements SocialProvider {
       // failure as a normal repost or another create.
       try {
         await client.v2.tweet({ text, quote_tweet_id: postId });
-      } catch {
+      } catch (err) {
+        this.throwIfTokenExpired(err, client);
         throw new BadBody(this.identifier, '{}', Buffer.from('{}'), 'X quote could not be confirmed; check the account before retrying');
       }
       return;
@@ -538,7 +542,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
   }
 
   // X apps created on or after December 1, 2026 can't use OAuth 1.0a, and
-  // X retires it for every app on January 31, 2027: with an OAuth 2.0 client
+  // X schedules its retirement for every app on March 31, 2027: with an OAuth 2.0 client
   // configured, new connections use it.
   private useOAuth2() {
     return !!process.env.X_CLIENT_ID && !!process.env.X_CLIENT_SECRET;
