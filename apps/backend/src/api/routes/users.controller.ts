@@ -61,11 +61,16 @@ export class UsersController {
       throw new HttpException('Chatbase SSO is not configured', 400);
     }
 
+    // @ts-ignore
+    const role = organization?.users?.[0]?.role;
+    const canSeeBilling =
+      !!user.isSuperAdmin || role === 'ADMIN' || role === 'SUPERADMIN';
+
     const token = sign(
       {
         user_id: organization.id,
         email: user.email,
-        ...(organization.paymentId
+        ...(canSeeBilling && organization.paymentId
           ? {
               stripe_accounts: [
                 {
@@ -117,13 +122,14 @@ export class UsersController {
         : organization?.isTrailing,
       allowTrial: organization?.allowTrial,
       streakSince: organization?.streakSince || null,
-      publicApi:
+      publicApi: (await this._orgService.canSeeApiKey(
+        organization.id,
+        !!user.isSuperAdmin,
         // @ts-ignore
-        organization?.users[0]?.role === 'SUPERADMIN' ||
-        // @ts-ignore
-        organization?.users[0]?.role === 'ADMIN'
-          ? organization?.apiKey
-          : '',
+        organization?.users[0]?.role
+      ))
+        ? organization?.apiKey
+        : '',
     };
   }
 
@@ -209,7 +215,8 @@ export class UsersController {
 
   private getRequestUserId(req: Request): string | null {
     try {
-      const auth = (req.headers.auth as string) || req.cookies?.auth;
+      // the same token the auth middleware signed the request in with
+      const auth = req.cookies?.auth || (req.headers.auth as string);
       const payload = AuthChecker.verifyJWT(auth) as { id?: string } | null;
       return payload?.id || null;
     } catch {

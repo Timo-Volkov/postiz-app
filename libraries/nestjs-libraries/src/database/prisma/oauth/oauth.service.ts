@@ -9,6 +9,7 @@ import { extractBearerToken } from '@gitroom/nestjs-libraries/chat/oauth-types';
 import { createHash } from 'crypto';
 import { OAuthApp } from '@prisma/client';
 import type { SelfHostedInstance } from '@gitroom/nestjs-libraries/chat/mcp.relay.service';
+import { MediaService } from '@gitroom/nestjs-libraries/database/prisma/media/media.service';
 
 const openAiOAuthClientId = () =>
   process.env.OPENAI_OAUTH_CLIENT_ID?.trim();
@@ -84,13 +85,24 @@ const browserSchemes = [
 
 @Injectable()
 export class OAuthService {
-  constructor(private _oauthRepository: OAuthRepository) {}
+  constructor(
+    private _oauthRepository: OAuthRepository,
+    private _mediaService: MediaService
+  ) {}
 
   async getApp(orgId: string) {
     const app = await this._oauthRepository.getAppByOrgId(orgId);
     if (!app) return false;
     const { clientSecret, ...rest } = app;
     return rest;
+  }
+
+  // The app's picture comes from the organization's own media library (a
+  // 404 otherwise)
+  private async checkPicture(orgId: string, pictureId?: string) {
+    if (pictureId) {
+      await this._mediaService.getMediaStatus(orgId, pictureId);
+    }
   }
 
   async createApp(orgId: string, dto: CreateOAuthAppDto) {
@@ -101,6 +113,8 @@ export class OAuthService {
         HttpStatus.BAD_REQUEST
       );
     }
+
+    await this.checkPicture(orgId, dto.pictureId);
 
     const clientId = 'pca_' + makeSecureId(32);
     const clientSecret = 'pcs_' + makeSecureId(48);
@@ -119,6 +133,8 @@ export class OAuthService {
   }
 
   async updateApp(orgId: string, dto: UpdateOAuthAppDto) {
+    await this.checkPicture(orgId, dto.pictureId);
+
     return this._oauthRepository.updateApp(orgId, {
       ...(dto.name && { name: dto.name }),
       ...(dto.description !== undefined && { description: dto.description }),
@@ -547,14 +563,21 @@ export class OAuthService {
     const {
       organizationId,
       organization: { paymentId },
+      user,
     } = await this._oauthRepository.exchangeCodeForToken(
       auth.id,
       encryptedToken
     );
 
+    const role = user.organizations.find(
+      (p) => p.organizationId === organizationId
+    )?.role;
+    const canSeeBilling =
+      user.isSuperAdmin || role === 'ADMIN' || role === 'SUPERADMIN';
+
     return {
       id: organizationId,
-      cus: paymentId,
+      ...(canSeeBilling ? { cus: paymentId } : {}),
       access_token: token,
       token_type: 'bearer',
       scope: this.grantedScope(app),
@@ -716,7 +739,7 @@ export class OAuthService {
       ? selfHostedRelayEnabled()
         ? await this._oauthRepository.findSelfHostedByAccessToken(encryptedToken)
         : null
-      : await this._oauthRepository.findByAccessToken(encryptedToken);
+      : await this.findActiveAuthorization(encryptedToken);
     if (!authorization || authorization.oauthAppId !== app.id) {
       throw new HttpException(
         { error: 'invalid_grant' },
@@ -802,9 +825,26 @@ export class OAuthService {
     return this._oauthRepository.deleteSelfHostedAuthorization(id);
   }
 
+  private async findActiveAuthorization(encryptedToken: string) {
+    const authorization = await this._oauthRepository.findByAccessToken(
+      encryptedToken
+    );
+    if (!authorization) {
+      return null;
+    }
+
+    const membership = authorization.user.organizations.find(
+      (org) => org.organizationId === authorization.organizationId
+    );
+    if (!membership) {
+      return null;
+    }
+
+    return { ...authorization, role: membership.role };
+  }
+
   async getOrgByOAuthToken(token: string) {
-    const encrypted = AuthService.fixedEncryption(token);
-    return this._oauthRepository.findByAccessToken(encrypted);
+    return this.findActiveAuthorization(AuthService.fixedEncryption(token));
   }
 
   async getUserInfo(authorization?: string) {

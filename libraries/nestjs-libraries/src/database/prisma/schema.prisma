@@ -120,11 +120,14 @@ model User {
   sendSuccessEmails     Boolean              @default(true)
   sendFailureEmails     Boolean              @default(true)
   sendStreakEmails      Boolean              @default(true)
+  sendInfoEmails        Boolean              @default(true)
   reviewAskCount        Int                  @default(0)
   reviewAskedAt         DateTime?
   reviewClickedAt       DateTime?
   reviewOptOutAt        DateTime?
   reviewBannerClosedAt  DateTime?
+  // sign-in tokens issued before it are refused (password reset, activation)
+  sessionsValidAfter    DateTime?
   oauthAuthorizations   OAuthAuthorization[]
 
   @@unique([email, providerName])

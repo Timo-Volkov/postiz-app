@@ -133,6 +133,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
     setHide,
     channelDates,
     setChannelDate,
+    stripLinks,
   } = useLaunchStore(
     useShallow((state) => ({
       hide: state.hide,
@@ -151,6 +152,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
       setSelectedIntegrations: state.setSelectedIntegrations,
       locked: state.locked,
       activateExitButton: state.activateExitButton,
+      stripLinks: state.stripLinks,
     }))
   );
   // the other channels of an existing post show and move only their own date
@@ -862,7 +864,11 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
               messages: allValues
                 // platforms that remove links won't keep shortlinks either
                 .filter(
-                  (p: any) => !integrationById(p.id)?.integration?.stripLinks
+                  (p: any) =>
+                    !(
+                      stripLinks[p.id] ??
+                      integrationById(p.id)?.integration?.stripLinks
+                    )
                 )
                 .flatMap((p: any) => p.values.flatMap((a: any) => a.content)),
             }),
@@ -993,6 +999,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
       addEditSets,
       dummy,
       shortlinkPreferenceData,
+      stripLinks,
     ]
   );
 
