@@ -58,13 +58,13 @@ export const HOST_ONLY_MARKER_COOKIE = 'cookie_host_only';
 // would keep it (and send it to every site under that domain) for up to a
 // year. On the first authenticated request without the marker, write the
 // cookies the request used again on this host, expire the parent domain
-// copies and set the marker. Only cookie sessions: a header (NOT_SECURED,
-// extension) has nothing to move. Never fails the request.
+// copies and set the marker. Only cookie sessions: the cookie wins over the
+// header, so a request with both still has its cookies moved; a header-only
+// request (NOT_SECURED, extension) has nothing to move. Never fails the request.
 export const migrateLegacyCookies = (req: Request, res: Response) => {
   try {
     if (
       !getLegacyCookieDomain() ||
-      req.headers.auth ||
       !req.cookies?.auth ||
       req.cookies?.[HOST_ONLY_MARKER_COOKIE]
     ) {
@@ -124,8 +124,10 @@ export class AuthMiddleware implements NestMiddleware {
         throw new HttpForbiddenException();
       }
 
-      // a reset link or an activation link is not a session
-      if (payload.type === 'forgot' || payload.activated === false) {
+      // a reset link or an activation link is not a session. Sessions carry
+      // activated: true; reset links signed before v2.26.3 carry neither a
+      // type nor activated and must not pass as one
+      if (payload.type === 'forgot' || payload.activated !== true) {
         throw new HttpForbiddenException();
       }
 

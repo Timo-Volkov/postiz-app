@@ -142,6 +142,28 @@ export class BlossomStorage implements IUploadProvider {
     }
   }
 
+  // Only blobs on the configured server: https, same origin, below the
+  // server's path, named by their sha256 (optionally with an extension)
+  isStoredUrl(url: string) {
+    try {
+      const target = new URL(url);
+      const base = new URL(this.server);
+      const prefix = base.pathname.replace(/\/+$/, '');
+      return (
+        target.protocol === 'https:' &&
+        target.origin === base.origin &&
+        !target.username &&
+        !target.password &&
+        target.pathname.startsWith(prefix + '/') &&
+        /^[0-9a-f]{64}(\.[a-z0-9]+)?$/i.test(
+          target.pathname.slice(prefix.length + 1)
+        )
+      );
+    } catch {
+      return false;
+    }
+  }
+
   async removeFile(filePath: string): Promise<void> {
     // Blossom blobs are content addressed and can be shared between users, so
     // this is best effort only and never throws.
