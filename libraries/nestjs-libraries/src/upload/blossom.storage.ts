@@ -142,22 +142,22 @@ export class BlossomStorage implements IUploadProvider {
     }
   }
 
-  // Only blobs on the configured server: https, same origin, below the
-  // server's path, named by their sha256 (optionally with an extension)
+  // Only blobs on the configured server: https, same origin, no query or
+  // credentials, last path segment is the blob's sha256 (optionally with an
+  // extension). Blobs a server hands out on another host (a CDN) fail closed:
+  // their frame preview is not proxied.
   isStoredUrl(url: string) {
     try {
       const target = new URL(url);
       const base = new URL(this.server);
-      const prefix = base.pathname.replace(/\/+$/, '');
       return (
         target.protocol === 'https:' &&
         target.origin === base.origin &&
         !target.username &&
         !target.password &&
-        target.pathname.startsWith(prefix + '/') &&
-        /^[0-9a-f]{64}(\.[a-z0-9]+)?$/i.test(
-          target.pathname.slice(prefix.length + 1)
-        )
+        !target.search &&
+        !target.hash &&
+        /\/[0-9a-f]{64}(\.[a-z0-9]+)?$/i.test(target.pathname)
       );
     } catch {
       return false;
